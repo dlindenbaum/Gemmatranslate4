@@ -149,3 +149,8 @@ checks this against the real E4B and 12B tokenizers.
 * New failure mode: over-preserving names ("Rzecz 1" left for "Thing 1"), a side effect of the
   keep-names rule in the teacher style guide.
 * Validation loss bottomed at step 800 (1.2 epochs); 2 epochs is more than needed.
+* **Teacher ceiling** (`run.sh teacher-eval`, `docs/results/eval-teacher.md`): on WMT24++ without
+  @/#, base 3.05, tuned 2.97, teacher 2.76 MetricX. The student closed ~26% of the gap, fully
+  in de/fr/ja/ko, barely in el/ar/tr/pl/it/hi. By MetricX-QE the student already matches the
+  style-guided teacher (3.22 vs 3.22 on native posts): QE both selected the data and cannot see
+  the remaining gap, so judge progress on human references. The style guide costs ~0.04 MetricX.
