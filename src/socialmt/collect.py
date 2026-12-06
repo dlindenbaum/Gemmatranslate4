@@ -27,6 +27,7 @@ from pathlib import Path
 
 import yaml
 
+from .languages import AUTO, language_name
 from .sources import LOADERS, clean_text, norm_key
 
 LENGTH_BUCKETS = (0, 40, 80, 160, 320, 640, 1500)  # characters
@@ -132,6 +133,11 @@ def main(argv=None):
             r["text"] = clean_text(r["text"])
             if not _ok_mono(r["text"], c["min_chars"], c["max_chars"]):
                 continue
+            try:
+                language_name(r["lang"])
+            except KeyError:  # unknown tag: keep the text, prompt as "unknown language"
+                print(f"[collect] unknown language code {r['lang']!r} -> auto")
+                r["lang"] = AUTO
             k = norm_key(r["text"])
             if k in seen:
                 continue

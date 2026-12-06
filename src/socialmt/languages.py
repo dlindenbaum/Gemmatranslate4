@@ -13,7 +13,7 @@ LANGUAGES: dict[str, str] = {
     "af": "Afrikaans", "am": "Amharic", "ar": "Arabic", "az": "Azerbaijani",
     "be": "Belarusian", "bg": "Bulgarian", "bn": "Bengali", "bs": "Bosnian",
     "ca": "Catalan", "cs": "Czech", "cy": "Welsh", "da": "Danish", "de": "German",
-    "el": "Greek", "en": "English", "es": "Spanish", "et": "Estonian",
+    "el": "Greek", "en": "English", "eo": "Esperanto", "es": "Spanish", "et": "Estonian",
     "eu": "Basque", "fa": "Persian", "fi": "Finnish", "fil": "Filipino",
     "fr": "French", "ga": "Irish", "gl": "Galician", "gu": "Gujarati",
     "ha": "Hausa", "he": "Hebrew", "hi": "Hindi", "hr": "Croatian",
@@ -30,7 +30,8 @@ LANGUAGES: dict[str, str] = {
     "sw": "Swahili", "ta": "Tamil", "te": "Telugu", "th": "Thai",
     "tl": "Tagalog", "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu",
     "uz": "Uzbek", "vi": "Vietnamese", "yo": "Yoruba", "yue": "Cantonese",
-    "zh": "Chinese", "zu": "Zulu",
+    "zh": "Chinese", "zu": "Zulu", "la": "Latin", "lb": "Luxembourgish", "mt": "Maltese",
+    "tt": "Tatar", "ba": "Bashkir", "be-tarask": "Belarusian", "sa": "Sanskrit",
     # Region / script variants that change the name we show the model.
     "pt-BR": "Brazilian Portuguese", "pt-PT": "European Portuguese",
     "zh-CN": "Simplified Chinese", "zh-TW": "Traditional Chinese",
