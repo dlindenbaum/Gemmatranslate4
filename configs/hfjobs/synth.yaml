@@ -1,0 +1,15 @@
+# Overrides of configs/data.yaml for the GPU synth job (scripts/hfjobs/synth_job.sh).
+work_dir: /tmp/work
+synth:
+  teacher:
+    base_url: http://localhost:8000/v1
+    model: __TEACHER__          # filled from $TEACHER
+    api_key_env: UNUSED
+    use_n: true                 # one request with n samples -> vLLM shares the prefix
+    max_concurrency: 96
+    max_tokens: 1024
+    timeout: 600
+  judge:
+    defer: true                 # judge runs later via HF router (python -m socialmt.judge)
+  metricx_batch_size: 32
+  chunk_size: 768

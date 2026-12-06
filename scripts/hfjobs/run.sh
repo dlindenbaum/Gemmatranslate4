@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Orchestrate the pipeline on Hugging Face Jobs. Data and code live in one private bucket
+# mounted read-write at /bucket, so jobs need no token of their own.
+#
+#   scripts/hfjobs/run.sh push-code              # snapshot repo -> bucket/code
+#   scripts/hfjobs/run.sh push-work              # local work/ (after collect) -> bucket/work
+#   scripts/hfjobs/run.sh synth [LIMIT]          # Job A on H200: vLLM teacher + MetricX-QE
+#   scripts/hfjobs/run.sh pull-work              # bucket/work -> local work/
+#   (local) python -m socialmt.judge && python -m socialmt.build    then push-work
+#   scripts/hfjobs/run.sh train [MAX_STEPS]      # Job B on L40S: QLoRA SFT + eval
+#   scripts/hfjobs/run.sh pull-outputs           # bucket/outputs -> local outputs/
+#
+# Env: HF_NS (default: your username), BUCKET_NAME (socialmt), SYNTH_FLAVOR (h200),
+#      TRAIN_FLAVOR (l40sx1), TRAIN_CONFIG, RUN, TEACHER
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+HF_NS=${HF_NS:-$(hf auth whoami --format json 2>/dev/null | python -c "import json,sys;print(json.load(sys.stdin)['name'])")}
+BUCKET_NAME=${BUCKET_NAME:-socialmt}
+B="hf://buckets/$HF_NS/$BUCKET_NAME"
+MOUNT="$B:/bucket"
+VLLM_IMAGE=${VLLM_IMAGE:-vllm/vllm-openai:v0.34.0}
+TORCH_IMAGE=${TORCH_IMAGE:-pytorch/pytorch:2.14.1-cuda12.6-cudnn9-runtime}
+
+case "${1:-}" in
+  push-code)
+    tmp=$(mktemp -d); git ls-files -z | xargs -0 -I{} cp --parents {} "$tmp"/
+    hf buckets sync "$tmp" "$B/code" --delete; rm -rf "$tmp" ;;
+  push-work)
+    hf buckets sync work "$B/work" ;;
+  pull-work)
+    mkdir -p work; hf buckets sync "$B/work" work ;;
+  pull-outputs)
+    mkdir -p outputs; hf buckets sync "$B/outputs" outputs ;;
+  synth)
+    hf jobs run --detach --flavor "${SYNTH_FLAVOR:-h200}" --timeout "${TIMEOUT:-5h}" \
+      --name socialmt-synth -v "$MOUNT" \
+      -e TEACHER="${TEACHER:-google/gemma-4-31B-it}" -e JOBTAG="$(date +%s)" ${2:+-e LIMIT=$2} \
+      "$VLLM_IMAGE" bash /bucket/code/scripts/hfjobs/synth_job.sh ;;
+  train)
+    hf jobs run --detach --flavor "${TRAIN_FLAVOR:-l40sx1}" --timeout "${TIMEOUT:-8h}" \
+      --name "socialmt-${RUN:-sft-e4b}" -v "$MOUNT" \
+      -e TRAIN_CONFIG="${TRAIN_CONFIG:-configs/train_e4b.yaml}" -e RUN="${RUN:-sft-e4b}" \
+      -e JOBTAG="$(date +%s)" ${2:+-e MAX_STEPS=$2} ${EVAL_PER_LANG:+-e EVAL_PER_LANG=$EVAL_PER_LANG} \
+      ${SKIP_TRAIN:+-e SKIP_TRAIN=$SKIP_TRAIN} ${SKIP_EVAL:+-e SKIP_EVAL=$SKIP_EVAL} \
+      "$TORCH_IMAGE" bash /bucket/code/scripts/hfjobs/train_eval_job.sh ;;
+  *) sed -n '2,16p' "$0"; exit 1 ;;
+esac

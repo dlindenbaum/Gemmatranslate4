@@ -64,6 +64,7 @@ class EndpointConfig:
     max_concurrency: int = 16
     max_tokens: int = 1024
     timeout: float = 120.0
+    use_n: bool = False  # one request with n=N samples (vLLM); else N requests with seeds
 
 
 def _client(cfg: EndpointConfig):
@@ -77,6 +78,7 @@ def _client(cfg: EndpointConfig):
 def strip_wrapping(text: str) -> str:
     """Remove thinking blocks / code fences / wrapping quotes some endpoints add."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
+    text = re.sub(r"<\|channel>.*?<channel\|>", "", text, flags=re.S)  # Gemma 4 thought block
     text = re.sub(r"^```[a-z]*\n(.*)\n```$", r"\1", text.strip(), flags=re.S)
     return text.strip()
 
@@ -126,10 +128,28 @@ class Teacher(_Endpoint):
 
     async def candidates(self, source: str, source_lang: str | None, n: int,
                          temperature: float = 1.0) -> list[str]:
-        tasks = [self.translate(source, source_lang, temperature, seed=i) for i in range(n)]
-        outs = await asyncio.gather(*tasks)
+        if self.cfg.use_n:
+            outs = await self._sample_n(source, source_lang, n, temperature)
+        else:
+            tasks = [self.translate(source, source_lang, temperature, seed=i) for i in range(n)]
+            outs = await asyncio.gather(*tasks)
         # Exact duplicates add nothing to best-of-N selection.
         return list(dict.fromkeys(o for o in outs if o))
+
+    async def _sample_n(self, source, source_lang, n, temperature) -> list[str]:
+        self._bind()
+        messages = [{"role": "system", "content": TEACHER_STYLE_GUIDE},
+                    {"role": "user", "content": build_prompt(source, source_lang)}]
+        async with self.sem:
+            try:
+                resp = await self.client.chat.completions.create(
+                    model=self.cfg.model, messages=messages, temperature=temperature, top_p=0.95,
+                    n=n, max_tokens=self.cfg.max_tokens)
+            except Exception as e:
+                print(f"[teacher] request failed: {type(e).__name__}: {e}")
+                return []
+        return [strip_wrapping(c.message.content) for c in resp.choices
+                if c.finish_reason != "length" and c.message.content]
 
 
 class Judge(_Endpoint):

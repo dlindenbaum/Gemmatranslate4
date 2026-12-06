@@ -91,6 +91,21 @@ async def _run_all(fn, items):
     return await asyncio.gather(*(fn(x) for x in items))
 
 
+def apply_judge(selected: list[dict], judge: Judge, s: dict) -> tuple[list[dict], list[dict]]:
+    """Rate QE-selected examples and apply the two-tier gate. Returns (kept, rejected)."""
+    ratings = asyncio.run(_run_all(
+        lambda x: judge.rate(x["source"], x["source_lang"], x["target"]), selected))
+    kept, rejected = [], []
+    for x, rt in zip(selected, ratings):
+        x["judge"] = rt
+        mins = s["judge_min"] if x["qe"] <= s["max_qe"] else {k: 5 for k in s["judge_min"]}
+        if rt is not None and all(rt[k] >= mins[k] for k in mins):
+            kept.append(x)
+        else:
+            rejected.append({**x, "reason": "judge_reject" if rt is not None else "judge_failed"})
+    return kept, rejected
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/data.yaml")
@@ -99,7 +114,12 @@ def main(argv=None):
     cfg = yaml.safe_load(open(args.config))
     s = cfg["synth"]
     work = Path(cfg["work_dir"])
-    out_path = work / "synthetic.jsonl"
+    jcfg = dict(s["judge"])
+    judge_on = jcfg.pop("enabled", True)
+    # defer: write QE-selected candidates to synthetic_qe.jsonl and run the judge later
+    # (``python -m socialmt.judge``), e.g. GPU job for teacher + MetricX, judge elsewhere.
+    defer = jcfg.pop("defer", False) and judge_on
+    out_path = work / ("synthetic_qe.jsonl" if defer else "synthetic.jsonl")
     rej_path = work / "synthetic_rejected.jsonl"
 
     rows = _read_jsonl(work / "mono.jsonl")
@@ -115,8 +135,7 @@ def main(argv=None):
     from .metricx import MetricX
 
     teacher = Teacher(EndpointConfig(**s["teacher"]))
-    jcfg = dict(s["judge"])
-    judge = Judge(EndpointConfig(**jcfg)) if jcfg.pop("enabled", True) else None
+    judge = Judge(EndpointConfig(**jcfg)) if judge_on and not defer else None
     scorer = MetricX(s["metricx_model"], batch_size=s.get("metricx_batch_size", 16))
 
     pre = s.get("preselect", {})
@@ -167,7 +186,7 @@ def main(argv=None):
             # Two-tier QE gate: MetricX-QE is harsh on informal text, so a candidate with
             # max_qe < QE <= max_qe_if_judge_perfect survives only if the judge gives it
             # top marks on every criterion (two independent signals must agree).
-            limit = s.get("max_qe_if_judge_perfect", s["max_qe"]) if judge else s["max_qe"]
+            limit = s.get("max_qe_if_judge_perfect", s["max_qe"]) if judge_on else s["max_qe"]
             if q > limit:
                 rejected.append({**base, "target": hyp, "qe": q, "reason": "qe_too_high"})
                 stats["qe_too_high"] += 1
@@ -175,19 +194,9 @@ def main(argv=None):
             selected.append({**base, "target": hyp, "qe": q})
 
         if judge and selected:
-            ratings = asyncio.run(_run_all(
-                lambda x: judge.rate(x["source"], x["source_lang"], x["target"]), selected))
-            kept = []
-            for x, rt in zip(selected, ratings):
-                x["judge"] = rt
-                mins = s["judge_min"] if x["qe"] <= s["max_qe"] else {k: 5 for k in s["judge_min"]}
-                ok = rt is not None and all(rt[k] >= mins[k] for k in mins)
-                if ok:
-                    kept.append(x)
-                else:
-                    rejected.append({**x, "reason": "judge_reject"})
-                    stats["judge_reject"] += 1
-            selected = kept
+            selected, jrej = apply_judge(selected, judge, s)
+            rejected += jrej
+            stats["judge_reject"] += len(jrej)
 
         stats["kept"] += len(selected)
         with open(out_path, "a", encoding="utf-8") as f:
