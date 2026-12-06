@@ -55,7 +55,12 @@ def make_translator(spec: dict):
                             quantize_4bit=spec.get("quantize_4bit", False),
                             batch_size=spec.get("batch_size", 8))
     if kind == "openai":
-        return OpenAITranslator(spec["base_url"], spec["model"], api_key_env=spec.get("api_key_env", "OPENAI_API_KEY"))
+        system = spec.get("system_prompt")
+        if system == "teacher_style_guide":  # how the training targets were produced
+            from .teacher import TEACHER_STYLE_GUIDE
+            system = TEACHER_STYLE_GUIDE
+        return OpenAITranslator(spec["base_url"], spec["model"], api_key_env=spec.get("api_key_env", "OPENAI_API_KEY"),
+                                max_concurrency=spec.get("max_concurrency", 32), system_prompt=system)
     raise ValueError(kind)
 
 

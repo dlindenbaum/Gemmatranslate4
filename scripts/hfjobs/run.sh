@@ -9,6 +9,7 @@
 #   scripts/hfjobs/run.sh pull-work              # bucket/work -> local work/
 #   (local) python -m socialmt.judge && python -m socialmt.build    then push-work
 #   scripts/hfjobs/run.sh train [MAX_STEPS]      # Job B on L40S: QLoRA SFT + eval
+#   scripts/hfjobs/run.sh teacher-eval           # Job C on H200: score the teacher next to base/SFT
 #   scripts/hfjobs/run.sh pull-outputs           # bucket/outputs -> local outputs/
 #
 # Env: HF_NS (default: your username), BUCKET_NAME (socialmt), SYNTH_FLAVOR (h200),
@@ -41,6 +42,12 @@ case "${1:-}" in
       --name socialmt-synth -v "$MOUNT" \
       -e TEACHER="${TEACHER:-google/gemma-4-31B-it}" -e JOBTAG="$(date +%s)" ${2:+-e LIMIT=$2} \
       "$VLLM_IMAGE" bash /bucket/code/scripts/hfjobs/synth_job.sh ;;
+  teacher-eval)
+    hf jobs run --detach --flavor "${SYNTH_FLAVOR:-h200}" --timeout "${TIMEOUT:-2h}" \
+      --name socialmt-teacher-eval -v "$MOUNT" \
+      -e TEACHER="${TEACHER:-google/gemma-4-31B-it}" -e RUN="${RUN:-sft-e4b}" -e JOBTAG="$(date +%s)" \
+      ${EVAL_PER_LANG:+-e EVAL_PER_LANG=$EVAL_PER_LANG} \
+      "$VLLM_IMAGE" bash /bucket/code/scripts/hfjobs/teacher_eval_job.sh ;;
   train)
     hf jobs run --detach --flavor "${TRAIN_FLAVOR:-l40sx1}" --timeout "${TIMEOUT:-8h}" \
       --name "socialmt-${RUN:-sft-e4b}" -v "$MOUNT" \
