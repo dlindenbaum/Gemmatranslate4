@@ -136,3 +136,16 @@ checks this against the real E4B and 12B tokenizers.
   improves the best-of-N pick noticeably.
 * The RL stage has sequence-level rewards only. A span-level naturalness judge (like
   TranslateGemma's autorater) would need token-level advantages.
+
+## G. First full run (E4B, 2026-12-06)
+
+* Native posts (789): MetricX vs teacher reference 2.78 → 2.56, MetricX-QE 3.31 → 3.22, hard
+  checks 98.0% → 99.9%. WMT24++ (1,800): level overall (MetricX +0.01, CI spans zero).
+  Full report: `docs/results/eval-sft-e4b.md`.
+* **The reversed WMT24++ set penalizes our @/# policy.** Its English references swap localized
+  handles back to `@user11` and translate hashtags; the adapter keeps both as written. On the
+  1,549 segments without @ or #, the adapter is significantly better (MetricX −0.08, QE −0.05)
+  and no language regresses significantly; de, fr, ja improve. Report both views.
+* New failure mode: over-preserving names ("Rzecz 1" left for "Thing 1"), a side effect of the
+  keep-names rule in the teacher style guide.
+* Validation loss bottomed at step 800 (1.2 epochs); 2 epochs is more than needed.
