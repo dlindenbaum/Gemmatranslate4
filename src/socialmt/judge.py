@@ -3,7 +3,7 @@
 Used when ``synth.judge.defer: true``: the GPU job writes ``synthetic_qe.jsonl``
 (best-of-N, MetricX-QE <= ``max_qe_if_judge_perfect``); this stage rates each example with
 the judge and applies the two-tier gate, appending to ``synthetic.jsonl`` /
-``synthetic_rejected.jsonl``. Resumable.
+``judge_rejected.jsonl``. Resumable.
 
   python -m socialmt.judge --config configs/data.yaml
 """
@@ -28,7 +28,8 @@ def main(argv=None):
     cfg = yaml.safe_load(open(args.config))
     s = cfg["synth"]
     work = Path(cfg["work_dir"])
-    out_path, rej_path = work / "synthetic.jsonl", work / "synthetic_rejected.jsonl"
+    # Own reject file: synthetic_rejected.jsonl belongs to the synth stage (and its job sync).
+    out_path, rej_path = work / "synthetic.jsonl", work / "judge_rejected.jsonl"
 
     rows = _read_jsonl(work / "synthetic_qe.jsonl")
     done = _done_ids(out_path) | _done_ids(rej_path)
