@@ -14,7 +14,7 @@
 #      TRAIN_FLAVOR (l40sx1), TRAIN_CONFIG, RUN, TEACHER
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-HF_NS=${HF_NS:-$(hf auth whoami --format json 2>/dev/null | python -c "import json,sys;print(json.load(sys.stdin)['name'])")}
+HF_NS=${HF_NS:-$(hf auth whoami --format json 2>/dev/null | python -c "import json,sys;d=json.load(sys.stdin);print(d.get('user') or d['name'])")}
 BUCKET_NAME=${BUCKET_NAME:-socialmt}
 B="hf://buckets/$HF_NS/$BUCKET_NAME"
 MOUNT="$B:/bucket"
