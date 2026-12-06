@@ -98,6 +98,24 @@ class _Endpoint:
             self.client = _client(self.cfg)
             self.sem = asyncio.Semaphore(self.cfg.max_concurrency)
 
+    async def aclose(self):
+        """Close the HTTP client inside its own event loop (avoids 'Event loop is closed')."""
+        if self._loop is not None and self._loop is asyncio.get_running_loop():
+            await self.client.close()
+            self._loop = None
+
+
+def run_closing(coro, *endpoints):
+    """``asyncio.run(coro)``, closing the endpoints' clients before the loop ends."""
+    async def wrapper():
+        try:
+            return await coro
+        finally:
+            for e in endpoints:
+                if e is not None:
+                    await e.aclose()
+    return asyncio.run(wrapper())
+
 
 class Teacher(_Endpoint):
 

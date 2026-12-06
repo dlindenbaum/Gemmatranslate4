@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 from .checks import check_translation
-from .teacher import EndpointConfig, Judge, Teacher
+from .teacher import EndpointConfig, Judge, Teacher, run_closing
 
 
 def _read_jsonl(path):
@@ -64,7 +64,7 @@ def preselect(rows, teacher, scorer, keep_fraction, chunk):
         async def both(r):
             return await asyncio.gather(teacher.translate(r["text"], r["lang"], 0.0),
                                         teacher.translate(r["text"], r["lang"], 1.0, seed=1))
-        outs = asyncio.run(_run_all(both, part))
+        outs = run_closing(_run_all(both, part), teacher)
         srcs, hyps, idx = [], [], []
         for j, (g, s) in enumerate(outs):
             if g and s:
@@ -93,8 +93,8 @@ async def _run_all(fn, items):
 
 def apply_judge(selected: list[dict], judge: Judge, s: dict) -> tuple[list[dict], list[dict]]:
     """Rate QE-selected examples and apply the two-tier gate. Returns (kept, rejected)."""
-    ratings = asyncio.run(_run_all(
-        lambda x: judge.rate(x["source"], x["source_lang"], x["target"]), selected))
+    ratings = run_closing(_run_all(
+        lambda x: judge.rate(x["source"], x["source_lang"], x["target"]), selected), judge)
     kept, rejected = [], []
     for x, rt in zip(selected, ratings):
         x["judge"] = rt
@@ -149,7 +149,7 @@ def main(argv=None):
     stats = {"kept": 0, "no_valid_candidate": 0, "qe_too_high": 0, "judge_reject": 0}
     for i in range(0, len(rows), chunk):
         part = rows[i:i + chunk]
-        cands = asyncio.run(_gather_candidates(teacher, part, n, greedy=True))
+        cands = run_closing(_gather_candidates(teacher, part, n, greedy=True), teacher)
         for r, c in zip(part, cands):
             c[:0] = [x for x in r.pop("cached_candidates", []) if x and x not in c]
 
