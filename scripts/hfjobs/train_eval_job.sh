@@ -6,6 +6,7 @@ source "$(dirname "$0")/common.sh"
 TRAIN_CONFIG=${TRAIN_CONFIG:-configs/train_e4b.yaml}
 RUN=${RUN:-sft-e4b}
 install_code
+[ -f "$BUCKET/assets/mt5-tokenizer/tokenizer.json" ] && export METRICX_TOKENIZER="$BUCKET/assets/mt5-tokenizer"
 pip install -q "transformers==5.26.0" "trl==1.19.0" "peft==0.22.0" accelerate datasets \
   bitsandbytes sacrebleu regex sentencepiece protobuf pyyaml openai tensorboard huggingface_hub
 pip install -q --no-deps .

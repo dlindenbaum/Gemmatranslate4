@@ -18,10 +18,15 @@ from __future__ import annotations
 
 from typing import Sequence
 
+import os
+
 import torch
 
 DEFAULT_MODEL = "google/metricx-24-hybrid-xl-v2p6-bfloat16"
-_TOKENIZER = "google/mt5-xl"  # all MetricX-24 sizes share the mT5 vocabulary
+# All MetricX-24 sizes share the mT5 vocabulary. The hub repo only has spiece.model,
+# whose conversion needs a recent protobuf; METRICX_TOKENIZER can point at a directory
+# with a pre-converted tokenizer.json (see scripts/hfjobs/run.sh push-assets).
+_TOKENIZER = os.environ.get("METRICX_TOKENIZER", "google/mt5-xl")
 _SCORE_TOKEN = 250089
 MAX_INPUT_TOKENS = 1536
 

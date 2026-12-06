@@ -3,6 +3,7 @@
 # mounted read-write at /bucket, so jobs need no token of their own.
 #
 #   scripts/hfjobs/run.sh push-code              # snapshot repo -> bucket/code
+#   scripts/hfjobs/run.sh push-assets            # pre-converted mT5 tokenizer (once)
 #   scripts/hfjobs/run.sh push-work              # local work/ (after collect) -> bucket/work
 #   scripts/hfjobs/run.sh synth [LIMIT]          # Job A on H200: vLLM teacher + MetricX-QE
 #   scripts/hfjobs/run.sh pull-work              # bucket/work -> local work/
@@ -25,6 +26,10 @@ case "${1:-}" in
   push-code)
     tmp=$(mktemp -d); git ls-files -z | xargs -0 -I{} cp --parents {} "$tmp"/
     hf buckets sync "$tmp" "$B/code" --delete; rm -rf "$tmp" ;;
+  push-assets)   # pre-converted mT5 tokenizer for MetricX (avoids protobuf issues in images)
+    tmp=$(mktemp -d)
+    python -c "from transformers import AutoTokenizer as T; T.from_pretrained('google/mt5-xl').save_pretrained('$tmp/mt5-tokenizer')"
+    hf buckets sync "$tmp" "$B/assets"; rm -rf "$tmp" ;;
   push-work)
     hf buckets sync work "$B/work" ;;
   pull-work)

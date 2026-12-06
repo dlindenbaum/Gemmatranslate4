@@ -7,6 +7,7 @@
 source "$(dirname "$0")/common.sh"
 TEACHER=${TEACHER:-google/gemma-4-31B-it}
 install_code
+[ -f "$BUCKET/assets/mt5-tokenizer/tokenizer.json" ] && export METRICX_TOKENIZER="$BUCKET/assets/mt5-tokenizer"
 pip install -q --no-deps . && pip install -q regex sentencepiece protobuf pyyaml sacrebleu
 
 WORK=/tmp/work; mkdir -p "$WORK"

@@ -65,7 +65,7 @@ bucket mounted read-write at `/bucket`, so the jobs need no token of their own.
 ```bash
 hf buckets create socialmt --private
 python -m socialmt.collect --config configs/data.yaml
-scripts/hfjobs/run.sh push-code && scripts/hfjobs/run.sh push-work
+scripts/hfjobs/run.sh push-code && scripts/hfjobs/run.sh push-assets && scripts/hfjobs/run.sh push-work
 scripts/hfjobs/run.sh synth            # H200: vLLM serves gemma-4-31B-it as teacher + MetricX-QE (~$5/h)
 scripts/hfjobs/run.sh pull-work
 python -m socialmt.judge --config configs/data.yaml    # cross-family judge via HF router
