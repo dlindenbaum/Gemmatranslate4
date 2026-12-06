@@ -1,0 +1,203 @@
+"""Stage 2: synthetic translations via best-of-N teacher sampling + QE selection.
+
+TranslateGemma recipe (arXiv:2601.09012, Sec. 2.1), scaled down:
+
+1. *Source pre-selection* (optional, ``preselect.enabled``): for each source take one
+   greedy and one T=1.0 sample, score both with MetricX-24-QE, and keep the sources
+   where sampling improves most over greedy. Those benefit most from best-of-N decoding.
+   TranslateGemma used 2 samples as a cheap stand-in for 128.
+2. *Best-of-N*: draw N samples (TranslateGemma: 128 from Gemini 2.5 Flash; default
+   here: 8) plus the greedy output, drop candidates that fail the hard social-media
+   checks, and keep the one with the best (lowest) MetricX-24-QE score.
+3. *Formatting / quality filter*: TranslateGemma ran an extra Gemini-based formatting
+   filter. Here an LLM judge from a different model family rates accuracy, register,
+   naturalness and format (1-5). Two-tier gate: QE <= ``max_qe`` needs judge >=
+   ``judge_min``; ``max_qe`` < QE <= ``max_qe_if_judge_perfect`` needs a perfect judge score
+   (MetricX-QE alone over-penalises good translations of slangy text).
+
+Resumable: records already in the output file are skipped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import random
+from pathlib import Path
+
+import yaml
+
+from .checks import check_translation
+from .teacher import EndpointConfig, Judge, Teacher
+
+
+def _read_jsonl(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def _done_ids(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    return {json.loads(line)["id"] for line in open(path, encoding="utf-8") if line.strip()}
+
+
+async def _gather_candidates(teacher: Teacher, rows: list[dict], n: int, greedy: bool):
+    async def one(r):
+        tasks = [teacher.candidates(r["text"], r["lang"], n, temperature=1.0)]
+        if greedy:
+            tasks.append(teacher.translate(r["text"], r["lang"], temperature=0.0))
+        res = await asyncio.gather(*tasks)
+        cands = list(res[0])
+        if greedy and res[1]:
+            cands = list(dict.fromkeys([res[1]] + cands))
+        return cands
+    return await asyncio.gather(*(one(r) for r in rows))
+
+
+def preselect(rows, teacher, scorer, keep_fraction, chunk):
+    """Keep the sources whose T=1 sample beats greedy by the largest QE margin."""
+    scored = []
+    for i in range(0, len(rows), chunk):
+        part = rows[i:i + chunk]
+        async def both(r):
+            return await asyncio.gather(teacher.translate(r["text"], r["lang"], 0.0),
+                                        teacher.translate(r["text"], r["lang"], 1.0, seed=1))
+        outs = asyncio.run(_run_all(both, part))
+        srcs, hyps, idx = [], [], []
+        for j, (g, s) in enumerate(outs):
+            if g and s:
+                srcs += [part[j]["text"]] * 2
+                hyps += [g, s]
+                idx.append(j)
+        qe = scorer.score_qe(srcs, hyps)
+        for k, j in enumerate(idx):
+            g_qe, s_qe = qe[2 * k], qe[2 * k + 1]
+            scored.append((g_qe - s_qe, {**part[j], "cached_candidates": outs[j]}))
+        print(f"[preselect] {min(i + chunk, len(rows))}/{len(rows)}")
+    # Rank within each language so no language is crowded out.
+    by_lang = {}
+    for delta, r in scored:
+        by_lang.setdefault(r["lang"], []).append((delta, r))
+    kept = []
+    for lang, items in by_lang.items():
+        items.sort(key=lambda x: -x[0])
+        kept += [r for _, r in items[: max(1, int(len(items) * keep_fraction))]]
+    return kept
+
+
+async def _run_all(fn, items):
+    return await asyncio.gather(*(fn(x) for x in items))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default="configs/data.yaml")
+    ap.add_argument("--limit", type=int, default=None, help="only process the first N sources (smoke test)")
+    args = ap.parse_args(argv)
+    cfg = yaml.safe_load(open(args.config))
+    s = cfg["synth"]
+    work = Path(cfg["work_dir"])
+    out_path = work / "synthetic.jsonl"
+    rej_path = work / "synthetic_rejected.jsonl"
+
+    rows = _read_jsonl(work / "mono.jsonl")
+    random.Random(0).shuffle(rows)
+    if args.limit:
+        rows = rows[: args.limit]
+    done = _done_ids(out_path) | _done_ids(rej_path)
+    rows = [r for r in rows if r["id"] not in done]
+    print(f"[synth] {len(rows)} sources to process ({len(done)} already done)")
+    if not rows:
+        return
+
+    from .metricx import MetricX
+
+    teacher = Teacher(EndpointConfig(**s["teacher"]))
+    jcfg = dict(s["judge"])
+    judge = Judge(EndpointConfig(**jcfg)) if jcfg.pop("enabled", True) else None
+    scorer = MetricX(s["metricx_model"], batch_size=s.get("metricx_batch_size", 16))
+
+    pre = s.get("preselect", {})
+    if pre.get("enabled"):
+        train_rows = [r for r in rows if r["split"] == "train"]
+        test_rows = [r for r in rows if r["split"] != "train"]  # never preselect the test set
+        rows = preselect(train_rows, teacher, scorer, pre["keep_fraction"], s["chunk_size"]) + test_rows
+        print(f"[synth] after pre-selection: {len(rows)} sources")
+
+    n, chunk = s["num_samples"], s["chunk_size"]
+    stats = {"kept": 0, "no_valid_candidate": 0, "qe_too_high": 0, "judge_reject": 0}
+    for i in range(0, len(rows), chunk):
+        part = rows[i:i + chunk]
+        cands = asyncio.run(_gather_candidates(teacher, part, n, greedy=True))
+        for r, c in zip(part, cands):
+            c[:0] = [x for x in r.pop("cached_candidates", []) if x and x not in c]
+
+        # Checks first: no point QE-scoring a candidate that dropped an @mention. For
+        # *training data* we also require the soft invariants listed in
+        # ``required_checks`` (default: emojis and hashtags kept), so the student learns
+        # the invariants rather than the teacher's occasional slips.
+        required = s.get("required_checks", ["emojis_ok", "hashtags_ok"])
+        flat_src, flat_hyp, owner, soft = [], [], [], []
+        for j, (r, c) in enumerate(zip(part, cands)):
+            for h in c:
+                chk = check_translation(r["text"], h, r["lang"])
+                if chk.hard_pass and all(getattr(chk, k) for k in required):
+                    flat_src.append(r["text"])
+                    flat_hyp.append(h)
+                    owner.append(j)
+                    soft.append(chk.n_soft_fail)
+        qe = scorer.score_qe(flat_src, flat_hyp) if flat_hyp else []
+        best: dict[int, tuple[tuple[int, float], str, float]] = {}
+        for j, h, q, sf in zip(owner, flat_hyp, qe, soft):
+            key = (sf, q)  # fewest remaining soft failures, then best MetricX-QE
+            if j not in best or key < best[j][0]:
+                best[j] = (key, h, q)
+
+        selected, rejected = [], []
+        for j, r in enumerate(part):
+            base = {"id": r["id"], "source": r["text"], "source_lang": r["lang"], "origin": r["origin"],
+                    "kind": r["kind"], "split": r["split"], "n_candidates": len(cands[j])}
+            if j not in best:
+                rejected.append({**base, "reason": "no_valid_candidate"})
+                stats["no_valid_candidate"] += 1
+                continue
+            _, hyp, q = best[j]
+            # Two-tier QE gate: MetricX-QE is harsh on informal text, so a candidate with
+            # max_qe < QE <= max_qe_if_judge_perfect survives only if the judge gives it
+            # top marks on every criterion (two independent signals must agree).
+            limit = s.get("max_qe_if_judge_perfect", s["max_qe"]) if judge else s["max_qe"]
+            if q > limit:
+                rejected.append({**base, "target": hyp, "qe": q, "reason": "qe_too_high"})
+                stats["qe_too_high"] += 1
+                continue
+            selected.append({**base, "target": hyp, "qe": q})
+
+        if judge and selected:
+            ratings = asyncio.run(_run_all(
+                lambda x: judge.rate(x["source"], x["source_lang"], x["target"]), selected))
+            kept = []
+            for x, rt in zip(selected, ratings):
+                x["judge"] = rt
+                mins = s["judge_min"] if x["qe"] <= s["max_qe"] else {k: 5 for k in s["judge_min"]}
+                ok = rt is not None and all(rt[k] >= mins[k] for k in mins)
+                if ok:
+                    kept.append(x)
+                else:
+                    rejected.append({**x, "reason": "judge_reject"})
+                    stats["judge_reject"] += 1
+            selected = kept
+
+        stats["kept"] += len(selected)
+        with open(out_path, "a", encoding="utf-8") as f:
+            for x in selected:
+                f.write(json.dumps(x, ensure_ascii=False) + "\n")
+        with open(rej_path, "a", encoding="utf-8") as f:
+            for x in rejected:
+                f.write(json.dumps(x, ensure_ascii=False) + "\n")
+        print(f"[synth] {min(i + chunk, len(rows))}/{len(rows)} {stats}")
+
+
+if __name__ == "__main__":
+    main()

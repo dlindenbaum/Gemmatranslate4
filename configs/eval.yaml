@@ -1,0 +1,33 @@
+# Compare systems on the same prompts with greedy decoding.
+output_dir: outputs/eval
+max_per_lang: 100          # per test set and language; null = all
+metricx_model: google/metricx-24-hybrid-xl-v2p6-bfloat16
+metricx_batch_size: 8
+
+test_sets:
+  wmt24pp: work/eval_wmt24pp.jsonl   # human references (reversed WMT24++ social domain)
+  native: work/test_native.jsonl     # native posts, teacher references -> read MetricX-QE
+
+systems:
+  - name: base-e4b
+    backend: hf
+    model_id: google/gemma-4-E4B-it
+  - name: sft-e4b
+    backend: hf
+    model_id: google/gemma-4-E4B-it
+    adapter: outputs/sft-e4b
+  # - name: grpo-e4b
+  #   backend: hf
+  #   model_id: google/gemma-4-E4B-it
+  #   adapter: outputs/grpo-e4b
+  # Faster: serve with vLLM (--enable-lora) and evaluate over HTTP.
+  # - name: sft-e4b-vllm
+  #   backend: openai
+  #   base_url: http://localhost:8000/v1
+  #   model: social
+  # Upper bound: the teacher itself.
+  # - name: teacher
+  #   backend: openai
+  #   base_url: https://router.huggingface.co/v1
+  #   model: google/gemma-4-31B-it
+  #   api_key_env: HF_TOKEN

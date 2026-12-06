@@ -1,0 +1,22 @@
+# Optional RL stage on top of the SFT adapter (experimental; see src/socialmt/train_grpo.py).
+model_id: google/gemma-4-E4B-it
+work_dir: work
+sft_adapter: outputs/sft-e4b
+output_dir: outputs/grpo-e4b
+quantize_4bit: true
+
+grpo:
+  num_prompts: 3000
+  learning_rate: 1.0e-5          # guide: 5e-6 - 1.5e-4 for LoRA GRPO
+  epochs: 1
+  per_device_batch_size: 8       # completions per device step (must be divisible by num_generations)
+  gradient_accumulation_steps: 4
+  num_generations: 8             # guide: 4-8
+  max_completion_length: 512
+  temperature: 1.0
+  max_grad_norm: 0.2             # guide: 0.1-0.5
+  warmup_ratio: 0.05
+  reward_metricx_model: google/metricx-24-hybrid-large-v2p6-bfloat16
+  reward_weights: [1.0, 1.0, 1.0] # metricx_qe, chrf, social_checks
+  save_steps: 100
+  seed: 42

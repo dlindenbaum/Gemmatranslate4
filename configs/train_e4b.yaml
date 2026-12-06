@@ -1,0 +1,31 @@
+# QLoRA SFT, Gemma 4 E4B (~9-12 GB VRAM at these settings).
+model_id: google/gemma-4-E4B-it
+work_dir: work
+output_dir: outputs/sft-e4b
+device_map: auto
+
+lora:
+  quantize_4bit: true      # NF4 + double quant, bf16 compute/storage
+  r: 32                    # gemma.ai/tuning: r=16 for tone/format, r=32 for domain shift
+  alpha: 64                # alpha = 2r
+  dropout: 0.0
+
+training:
+  max_length: 1536
+  epochs: 2
+  per_device_batch_size: 4
+  gradient_accumulation_steps: 8   # effective batch 32
+  learning_rate: 1.0e-4            # TranslateGemma SFT used 1e-4; guide range 1e-4-2e-4
+  lr_scheduler: cosine
+  warmup_ratio: 0.05
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  optim: paged_adamw_8bit
+  gradient_checkpointing: true
+  eval_steps: 100
+  eval_on_start: true
+  max_eval_samples: 800
+  save_total_limit: 3
+  logging_steps: 10
+  report_to: tensorboard
+  seed: 42

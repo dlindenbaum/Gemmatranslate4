@@ -1,0 +1,79 @@
+# Data pipeline config: collect -> synth -> build.
+# Paths are relative to the repo root.
+work_dir: work
+
+collect:
+  seed: 42
+  min_chars: 8
+  max_chars: 1000          # single posts; threads are built from these
+  max_per_lang: 2500       # training sources per language before teacher filtering
+  test_per_lang: 60        # held-out native posts per language (never trained on)
+  thread_fraction: 0.25    # share of posts merged into 2-5 post threads (TranslateGemma "text blobs")
+  thread_max_chars: 1500   # roughly <=512 target tokens, as in TranslateGemma
+  passthrough_max: 400
+  parallel_max: 3000
+
+  monolingual:             # native social / communications text -> teacher translations
+    - loader: tweet_sentiment_multilingual    # ar fr de hi it pt es tweets
+      languages: [arabic, french, german, hindi, italian, portuguese, spanish, english]
+    - loader: tweet_topic_multilingual        # es ja el tweets
+      configs: [es, ja, gr]
+    - loader: weibo_senti_100k                # zh Weibo posts
+      max_rows: 30000
+    - loader: oasst2_prompts                  # informal multilingual user messages (ru, zh, es, de, uk, ...)
+    # Your own posts / chats / emails (strongly recommended, the closer to your traffic the better):
+    # - loader: jsonl_monolingual
+    #   paths: ["data/my_posts/*.jsonl"]      # {"text": ..., "lang": "pt-BR" | "auto"}
+
+  parallel:                # human translations, used as-is (TranslateGemma Sec. 2.2)
+    - loader: cmu_hinglish_dog                # code-mixed Hinglish chat -> English
+    # - loader: jsonl_parallel
+    #   paths: ["data/my_parallel/*.jsonl"]   # {"source": ..., "target": ..., "source_lang": ...}
+
+  replay:                  # general chat to keep instruction following
+    - loader: smoltalk
+      configs: [everyday-conversations, smol-rewrite, smol-constraints, smol-summarize]
+      max_per_config: 2000
+
+eval:
+  sources:
+    - loader: wmt24pp_social
+      pairs: [en-de_DE, en-fr_FR, en-es_MX, en-it_IT, en-pt_BR, en-ar_SA, en-hi_IN, en-ja_JP,
+              en-zh_CN, en-el_GR, en-ru_RU, en-uk_UA,
+              # little or no training data -> measures generalisation / forgetting
+              en-ko_KR, en-tr_TR, en-vi_VN, en-id_ID, en-pl_PL, en-sw_KE]
+
+synth:
+  teacher:                 # any OpenAI-compatible endpoint
+    base_url: https://router.huggingface.co/v1
+    model: google/gemma-4-31B-it
+    api_key_env: HF_TOKEN
+    max_concurrency: 16
+    max_tokens: 1024
+  judge:                   # different model family than the teacher (avoids self-preference)
+    enabled: true
+    base_url: https://router.huggingface.co/v1
+    model: deepseek-ai/DeepSeek-V3.2
+    api_key_env: HF_TOKEN
+    max_concurrency: 16
+    max_tokens: 400
+  judge_min: {accuracy: 4, register: 4, naturalness: 4, format: 4}
+  num_samples: 8           # TranslateGemma used 128; 8-16 is the practical range here
+  required_checks: [emojis_ok, hashtags_ok]  # on top of the hard checks; see checks.py
+  max_qe: 5.0              # MetricX-QE (0-25, lower better): <= this needs judge >= judge_min
+  max_qe_if_judge_perfect: 10.0  # (max_qe, this] kept only with a perfect judge score
+  metricx_model: google/metricx-24-hybrid-xl-v2p6-bfloat16
+  metricx_batch_size: 16
+  chunk_size: 64
+  preselect:               # TranslateGemma source pre-selection (greedy vs sampled QE delta)
+    enabled: false         # enable when you have far more sources than you want to keep
+    keep_fraction: 0.5
+
+build:
+  seed: 42
+  tokenizer: google/gemma-4-E4B-it   # all Gemma 4 sizes share the tokenizer; template differs (see prompt.py)
+  max_length: 1536
+  replay_fraction: 0.15    # TranslateGemma: 30% (full FT). gemma.ai/tuning: 5-15% replay for LoRA.
+  passthrough_fraction: 0.03
+  auto_lang_fraction: 0.2  # share of examples prompted with "unknown source language"
+  val_fraction: 0.05
