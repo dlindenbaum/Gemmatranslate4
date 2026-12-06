@@ -33,7 +33,7 @@ case "${1:-}" in
   push-work)    # never overwrite what the synth job writes
     hf buckets sync work "$B/work" --exclude "synthetic_qe.jsonl" --exclude "synthetic_rejected.jsonl" ;;
   pull-work)    # only the synth job's outputs come back; local inputs stay as they are
-    mkdir -p work; hf buckets sync "$B/work" work --include "synthetic_qe.jsonl" --include "synthetic_rejected.jsonl" --exclude "*" ;;
+    mkdir -p work; hf buckets sync "$B/work" work --include "synthetic_qe.jsonl" --include "synthetic_rejected.jsonl" ;;
   pull-outputs)
     mkdir -p outputs; hf buckets sync "$B/outputs" outputs ;;
   synth)
