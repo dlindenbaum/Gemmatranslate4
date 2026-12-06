@@ -102,6 +102,29 @@ checks this against the real E4B and 12B tokenizers.
 * Pilot first (`run.sh synth 200`, `run.sh train 20`): it costs a few dollars and caught
   every issue above.
 
+## E2. The LLM judge: audit before trusting it
+
+* **Audit the judge on a blind sample.** We hand-rated 200 QE-selected examples blind (source +
+  translation only). DeepSeek-V3.2 through the router agreed with that audit on only **83%**:
+  27 false rejects (often with a hallucinated reason) and 7 false keeps. Its kept set was ~95%
+  clean, but it discarded ~4% good data.
+* **Claude as judge, without an API key** (`socialmt.judge_shards`). In a Claude Code session,
+  `make` writes blind 400-example shards plus `RUBRIC.md`; one subagent per shard reads and
+  rates every example into a TSV; `merge` validates coverage and applies the same two-tier
+  gate. These agents agreed with the audit on **92%** (184/200). Over the full run: 20,284
+  QE-selected rows in 51 shards, **18,802 kept (92.7%)**, of which 3,148 have 5 < QE ≤ 10 and
+  passed only because the judge gave a perfect score. `judge_claude.py` does the same through
+  the Batches API when a key is available.
+* **The rubric has to name the easy-to-miss failures** (literal idioms, misread slang, names
+  translated as words, "repaired" garbled sources, lost elongation/laughter/profanity
+  strength, slash alternatives). Without them, raters score fluent-but-wrong output as 5.
+* **Keep rates by language are a quality map of the teacher.** es/zh/ru/pt-BR/th ≥ 96%, but
+  zh-CN (Weibo) 81%, hi 82%, ar 87%, el 74% (101 of 137): slang, dialect and names are where the 31B
+  teacher fails. Those languages need more candidates (higher N) or human data.
+* **Slash alternatives are a hard check** (`checks.ALTERNATIVE_RE`): "him/her",
+  "love/infatuation" in an output, when the source has no slash, is the teacher hedging.
+  `build` re-applies the hard checks to judged data, so a new check covers old outputs too.
+
 ## F. Known gaps / next steps
 
 * The WMT24++ social set is *reversed* (xx→en), so its source side is professional
