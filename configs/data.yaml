@@ -11,7 +11,7 @@ collect:
   thread_fraction: 0.25    # share of posts merged into 2-5 post threads (TranslateGemma "text blobs")
   thread_max_chars: 1500   # roughly <=512 target tokens, as in TranslateGemma
   passthrough_max: 400
-  parallel_max: 3000
+  parallel_max: 1000       # human pairs are flatter in register than the filtered synthetic data
 
   monolingual:             # native social / communications text -> teacher translations
     - loader: tweet_sentiment_multilingual    # ar fr de hi it pt es tweets

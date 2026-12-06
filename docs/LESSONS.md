@@ -81,7 +81,28 @@ checks this against the real E4B and 12B tokenizers.
 * **Decontamination.** WMT24++ (which carries a canary GUID) is eval-only, and training
   sources are hash-deduped against it.
 
-## E. Known gaps / next steps
+## E. Running on Hugging Face Jobs: what bit us
+
+* **No tokens inside jobs.** Code, data and outputs live in one private bucket mounted
+  read-write at `/bucket`. The teacher is served *inside* the GPU job with vLLM, so
+  there are no router calls and no secrets. Only the judge, which needs a different
+  model family, runs outside through the HF router.
+* `vllm/vllm-openai` ships only `python3`; `pytorch/pytorch` images are PEP 668
+  "externally managed". `scripts/hfjobs/common.sh` shims `python` and sets
+  `PIP_BREAK_SYSTEM_PACKAGES=1`.
+* MetricX's tokenizer (`google/mt5-xl`) has only `spiece.model`. Converting it needs a
+  newer protobuf than the vLLM image has, and transformers then falls back to a broken
+  tiktoken path. We ship a pre-converted `tokenizer.json` (`run.sh push-assets`,
+  `METRICX_TOKENIZER`).
+* An unknown language tag in one oasst2 row (`eo`) crashed a multi-hour job. Collect now
+  maps unknown codes to `auto`, and we validate that every prompt builds before
+  launching.
+* With `n=8` at T=1.0, the 31B teacher gave only ~4 *distinct* candidates per post on
+  average, since short posts converge. Effective best-of-N is smaller than N.
+* Pilot first (`run.sh synth 200`, `run.sh train 20`): it costs a few dollars and caught
+  every issue above.
+
+## F. Known gaps / next steps
 
 * The WMT24++ social set is *reversed* (xx→en), so its source side is professional
   translationese. Pair it with the native held-out set, and ideally with a few hundred
