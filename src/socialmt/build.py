@@ -26,6 +26,7 @@ from pathlib import Path
 
 import yaml
 
+from .checks import check_translation
 from .languages import AUTO
 
 
@@ -46,6 +47,10 @@ def main(argv=None):
     rng = random.Random(b.get("seed", 42))
 
     synth = _read(work / "synthetic.jsonl")
+    # Re-apply the hard checks: rules added after synth ran (e.g. slash alternatives) still apply.
+    n0 = len(synth)
+    synth = [r for r in synth if check_translation(r["source"], r["target"], r["source_lang"]).hard_pass]
+    print(f"[build] synthetic: {n0} -> {len(synth)} after re-checking hard rules")
     test_native = [r for r in synth if r.get("split") == "test"]
     synth = [r for r in synth if r.get("split") != "test"]
     parallel = _read(work / "parallel.jsonl")

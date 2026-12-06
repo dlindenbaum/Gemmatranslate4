@@ -49,6 +49,8 @@ _ANSWER_PATTERNS = [
 ANSWER_RE = re.compile("|".join(_ANSWER_PATTERNS), re.IGNORECASE)
 
 # Weibo/Bilibili-style bracketed emotes such as [哈哈]; ignored by the script check.
+# "love/infatuation", "him/her": the teacher hedging between alternatives instead of choosing.
+ALTERNATIVE_RE = re.compile(r"(?<![\w/])(?!and/or\b)[^\W\d_]{2,}/[^\W\d_]{2,}(?![\w/])", re.UNICODE)
 BRACKET_EMOTE_RE = re.compile(r"\[[^\[\]\s]{1,8}\]")
 
 
@@ -145,6 +147,10 @@ def check_translation(source: str, output: str, source_lang: str | None = None) 
         r.lines_ok = _lines(out) == _lines(src)
 
     r.no_commentary = not COMMENTARY_RE.search(out)
+    alts = ALTERNATIVE_RE.findall(URL_RE.sub(" ", out))
+    if alts and not ALTERNATIVE_RE.search(URL_RE.sub(" ", src)):
+        r.no_commentary = False
+        r.details["alternatives"] = alts
     r.not_answering = not ANSWER_RE.search(out)
 
     # Untranslated / partially-translated check (only meaningful for non-Latin sources).

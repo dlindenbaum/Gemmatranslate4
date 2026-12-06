@@ -60,3 +60,14 @@ def test_stop_ids_keep_existing():
 
     assert stop_token_ids(Tok(), [1, 106, 50]) == [1, 50, 106]
     assert stop_token_ids(Tok()) == [1, 106]
+
+
+def test_slash_alternatives_rejected():
+    from socialmt.checks import check_translation
+    assert not check_translation("Как-то размазанно все получилось.", "It came out kinda blurred/rambling.").no_commentary
+    assert not check_translation("quelqu un peu lui expliquer", "can someone explain this to him/her").no_commentary
+    # allowed: and/or, URLs, numbers, slashes already in the source
+    assert check_translation("x ou y", "x and/or y").no_commentary
+    assert check_translation("voir http://a.com/b/c", "see http://a.com/b/c").no_commentary
+    assert check_translation("ouvert 24/7", "open 24/7").no_commentary
+    assert check_translation("TCP/IP c'est quoi", "what is TCP/IP").no_commentary
