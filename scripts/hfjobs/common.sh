@@ -4,6 +4,8 @@
 #   /bucket/outputs adapters, eval reports, logs
 set -euo pipefail
 export PYTHONUNBUFFERED=1
+# Some images (vllm/vllm-openai) only ship `python3`.
+if ! command -v python >/dev/null 2>&1; then python() { python3 "$@"; }; fi
 BUCKET=${BUCKET:-/bucket}
 JOBTAG=${JOBTAG:-job}
 

@@ -57,6 +57,27 @@ then add `outputs/grpo-e4b` as a system in `configs/eval.yaml`.
 `pytest` runs the unit tests. The tokenization tests download the Gemma 4 tokenizers and
 check that training prefixes match inference exactly.
 
+## Running on Hugging Face Jobs
+
+`scripts/hfjobs/run.sh` runs the GPU stages as HF Jobs. Code and data sit in one private
+bucket mounted read-write at `/bucket`, so the jobs need no token of their own.
+
+```bash
+hf buckets create socialmt --private
+python -m socialmt.collect --config configs/data.yaml
+scripts/hfjobs/run.sh push-code && scripts/hfjobs/run.sh push-work
+scripts/hfjobs/run.sh synth            # H200: vLLM serves gemma-4-31B-it as teacher + MetricX-QE (~$5/h)
+scripts/hfjobs/run.sh pull-work
+python -m socialmt.judge --config configs/data.yaml    # cross-family judge via HF router
+python -m socialmt.build --config configs/data.yaml
+scripts/hfjobs/run.sh push-work
+scripts/hfjobs/run.sh train            # L40S: QLoRA SFT + base-vs-SFT eval (~$1.80/h)
+scripts/hfjobs/run.sh pull-outputs     # outputs/sft-e4b (adapter), outputs/eval-sft-e4b/report.md
+```
+
+Jobs write progress to the bucket every 5–10 minutes, and synth resumes where it
+stopped. `run.sh synth 200` or `run.sh train 20` runs a small pilot first.
+
 ## Using the model
 
 The prompt is part of the model. Always go through `socialmt.prompt.build_messages`, or
