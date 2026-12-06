@@ -30,10 +30,10 @@ case "${1:-}" in
     tmp=$(mktemp -d)
     python -c "from transformers import AutoTokenizer as T; T.from_pretrained('google/mt5-xl').save_pretrained('$tmp/mt5-tokenizer')"
     hf buckets sync "$tmp" "$B/assets"; rm -rf "$tmp" ;;
-  push-work)
-    hf buckets sync work "$B/work" ;;
-  pull-work)
-    mkdir -p work; hf buckets sync "$B/work" work ;;
+  push-work)    # never overwrite what the synth job writes
+    hf buckets sync work "$B/work" --exclude "synthetic_qe.jsonl" --exclude "synthetic_rejected.jsonl" ;;
+  pull-work)    # only the synth job's outputs come back; local inputs stay as they are
+    mkdir -p work; hf buckets sync "$B/work" work --include "synthetic_qe.jsonl" --include "synthetic_rejected.jsonl" --exclude "*" ;;
   pull-outputs)
     mkdir -p outputs; hf buckets sync "$B/outputs" outputs ;;
   synth)
