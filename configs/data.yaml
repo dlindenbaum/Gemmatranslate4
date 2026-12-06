@@ -57,6 +57,10 @@ synth:
     api_key_env: HF_TOKEN
     max_concurrency: 16
     max_tokens: 400
+  judge_claude:            # python -m socialmt.judge_claude (Anthropic Batches API; needs ANTHROPIC_API_KEY)
+    model: claude-opus-5-5
+    effort: medium         # low | medium | high; thinking depth per rating
+    max_tokens: 4096       # thinking + the JSON rating
   judge_min: {accuracy: 4, register: 4, naturalness: 4, format: 4}
   num_samples: 8           # TranslateGemma used 128; 8-16 is the practical range here
   required_checks: [emojis_ok, hashtags_ok]  # on top of the hard checks; see checks.py

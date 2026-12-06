@@ -97,13 +97,19 @@ def apply_judge(selected: list[dict], judge: Judge, s: dict) -> tuple[list[dict]
         lambda x: judge.rate(x["source"], x["source_lang"], x["target"]), selected), judge)
     kept, rejected = [], []
     for x, rt in zip(selected, ratings):
-        x["judge"] = rt
-        mins = s["judge_min"] if x["qe"] <= s["max_qe"] else {k: 5 for k in s["judge_min"]}
-        if rt is not None and all(rt[k] >= mins[k] for k in mins):
-            kept.append(x)
-        else:
-            rejected.append({**x, "reason": "judge_reject" if rt is not None else "judge_failed"})
+        ok, x = judge_gate(x, rt, s)
+        (kept if ok else rejected).append(x)
     return kept, rejected
+
+
+def judge_gate(x: dict, rt: dict | None, s: dict) -> tuple[bool, dict]:
+    """Two-tier gate: QE <= max_qe needs judge >= judge_min on every criterion; above that
+    (up to max_qe_if_judge_perfect) only a perfect judge score keeps the example."""
+    x = {**x, "judge": rt}
+    mins = s["judge_min"] if x["qe"] <= s["max_qe"] else {k: 5 for k in s["judge_min"]}
+    if rt is not None and all(rt[k] >= mins[k] for k in mins):
+        return True, x
+    return False, {**x, "reason": "judge_reject" if rt is not None else "judge_failed"}
 
 
 def main(argv=None):
