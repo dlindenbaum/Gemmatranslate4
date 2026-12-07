@@ -33,7 +33,8 @@ MAX_INPUT_TOKENS = 1536
 
 class MetricX:
     def __init__(self, model_name: str = DEFAULT_MODEL, device: str | None = None,
-                 dtype: torch.dtype = torch.bfloat16, batch_size: int = 8):
+                 dtype: torch.dtype = torch.bfloat16, batch_size: int = 8,
+                 max_batch: int | None = None):
         from transformers import AutoTokenizer, MT5ForConditionalGeneration
 
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -41,6 +42,8 @@ class MetricX:
         self.model = MT5ForConditionalGeneration.from_pretrained(model_name, dtype=dtype)
         self.model.to(self.device).eval()
         self.batch_size = batch_size
+        # Cap for short inputs (dynamic batching); None keeps fixed-size batches.
+        self.max_batch = max_batch or batch_size
 
     @staticmethod
     def _format(source: str, hypothesis: str, reference: str | None) -> str:
@@ -56,17 +59,27 @@ class MetricX:
         refs = list(references) if references is not None else [None] * len(sources)
         assert len(sources) == len(hypotheses) == len(refs)
         texts = [self._format(s, h, r) for s, h, r in zip(sources, hypotheses, refs)]
-        # Score longest-first so batches pad less, then restore order.
-        order = sorted(range(len(texts)), key=lambda i: -len(texts[i]))
+        if not texts:
+            return []
+        eos = self.tokenizer.eos_token_id
+        enc = self.tokenizer(texts, truncation=True, max_length=MAX_INPUT_TOKENS + 1)["input_ids"]
+        enc = [ids[:-1] if ids and ids[-1] == eos else ids for ids in enc]
+        # Longest-first so batches pad less, then restore order. ``batch_size`` is the
+        # batch for the longest inputs; shorter inputs go in larger batches, bounded by
+        # the same attention (batch x width^2) and activation (batch x width) budget.
+        order = sorted(range(len(enc)), key=lambda i: -len(enc[i]))
+        ref = max(len(enc[order[0]]), 1)
+        attn_budget, tok_budget = self.batch_size * ref * ref, self.batch_size * ref
         scores: list[float] = [0.0] * len(texts)
-        for start in range(0, len(order), self.batch_size):
-            idx = order[start:start + self.batch_size]
-            enc = [self.tokenizer(texts[i], truncation=True, max_length=MAX_INPUT_TOKENS + 1)["input_ids"]
-                   for i in idx]
-            enc = [ids[:-1] if ids and ids[-1] == self.tokenizer.eos_token_id else ids for ids in enc]
-            width = max(len(e) for e in enc)
-            pad = self.tokenizer.pad_token_id
-            input_ids = torch.tensor([e + [pad] * (width - len(e)) for e in enc], device=self.device)
+        pad = self.tokenizer.pad_token_id
+        start = 0
+        while start < len(order):
+            width = max(len(enc[order[start]]), 1)
+            b = max(1, min(self.max_batch, attn_budget // (width * width), tok_budget * 2 // width))
+            idx = order[start:start + b]
+            start += len(idx)
+            rows = [enc[i] for i in idx]
+            input_ids = torch.tensor([e + [pad] * (width - len(e)) for e in rows], device=self.device)
             attn = (input_ids != pad).long()
             dec = torch.zeros((len(idx), 1), dtype=torch.long, device=self.device)
             logits = self.model(input_ids=input_ids, attention_mask=attn, decoder_input_ids=dec).logits

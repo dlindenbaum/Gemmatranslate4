@@ -48,3 +48,35 @@ def test_even_sampling_spreads_over_buckets():
     got = _even(buckets, 30, random.Random(0))
     assert len(got) == 30 and len(set(got)) == 30
     assert sum(100 <= x < 103 for x in got) == 3  # the short bucket is used up, not skipped
+
+
+def test_metricx_dynamic_batching_keeps_order_and_budget():
+    import torch
+    from types import SimpleNamespace
+
+    from socialmt.metricx import MetricX, _SCORE_TOKEN
+
+    seen = []
+
+    class Tok:
+        eos_token_id, pad_token_id = 1, 0
+
+        def __call__(self, texts, truncation=True, max_length=None):
+            return {"input_ids": [[5] * len(t) + [1] for t in texts]}
+
+    def model(input_ids, attention_mask, decoder_input_ids):
+        seen.append(tuple(input_ids.shape))
+        logits = torch.zeros(input_ids.shape[0], 1, _SCORE_TOKEN + 1)
+        logits[:, 0, _SCORE_TOKEN] = attention_mask.sum(1).float() / 100  # score = length/100
+        return SimpleNamespace(logits=logits)
+
+    m = MetricX.__new__(MetricX)
+    m.tokenizer, m.model, m.device, m.batch_size, m.max_batch = Tok(), model, "cpu", 2, 64
+    hyps = ["x" * k for k in (400, 10, 400, 50, 10, 10, 10, 10, 10, 10)]
+    scores = m.score_qe(["s"] * len(hyps), hyps)
+    expect = [len(m._format("s", h, None)) / 100 for h in hyps]
+    assert scores == [round(e, 2) for e in expect] or all(abs(a - b) < 1e-4 for a, b in zip(scores, expect))
+    ref = seen[0][1]
+    assert seen[0][0] == 2                      # longest inputs: configured batch size
+    assert all(b * w * w <= 2 * ref * ref for b, w in seen)
+    assert max(b for b, _ in seen) > 2          # short inputs batched together

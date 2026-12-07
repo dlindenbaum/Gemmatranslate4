@@ -24,6 +24,8 @@ import argparse
 import asyncio
 import json
 import random
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -167,7 +169,8 @@ def main(argv=None):
 
     teacher = Teacher(EndpointConfig(**s["teacher"]))
     judge = Judge(EndpointConfig(**jcfg)) if judge_on and not defer else None
-    scorer = MetricX(s["metricx_model"], batch_size=s.get("metricx_batch_size", 16))
+    scorer = MetricX(s["metricx_model"], batch_size=s.get("metricx_batch_size", 16),
+                     max_batch=s.get("metricx_max_batch"))
 
     if need_preselect:
         train_rows = [r for r in rows if r["split"] == "train"]
@@ -184,9 +187,24 @@ def main(argv=None):
 
     n, chunk = s["num_samples"], s["chunk_size"]
     stats = {"kept": 0, "no_valid_candidate": 0, "qe_too_high": 0, "judge_reject": 0}
-    for i in range(0, len(rows), chunk):
-        part = rows[i:i + chunk]
-        cands = run_closing(_gather_candidates(teacher, part, n, greedy=True), teacher)
+    # Generation for the next chunk runs in a worker thread (its own event loop; the
+    # teacher is only used there) while MetricX scores the current chunk, so the vLLM
+    # server and the scorer share the GPU instead of taking turns.
+    def generate(part):
+        t0 = time.time()
+        return run_closing(_gather_candidates(teacher, part, n, greedy=True), teacher), time.time() - t0
+
+    chunks = [rows[i:i + chunk] for i in range(0, len(rows), chunk)]
+    pool = ThreadPoolExecutor(max_workers=1)
+    pending = pool.submit(generate, chunks[0]) if chunks else None
+    done_n = 0
+    for ci, part in enumerate(chunks):
+        t_wait = time.time()
+        cands, t_gen = pending.result()
+        t_wait = time.time() - t_wait
+        if ci + 1 < len(chunks):
+            pending = pool.submit(generate, chunks[ci + 1])
+        t_score = time.time()
         for r, c in zip(part, cands):
             c[:0] = [x for x in r.pop("cached_candidates", []) if x and x not in c]
             if s.get("normalize_line_breaks", False):
@@ -248,7 +266,10 @@ def main(argv=None):
         with open(rej_path, "a", encoding="utf-8") as f:
             for x in rejected:
                 f.write(json.dumps(x, ensure_ascii=False) + "\n")
-        print(f"[synth] {min(i + chunk, len(rows))}/{len(rows)} {stats}")
+        done_n += len(part)
+        print(f"[synth] {done_n}/{len(rows)} {stats} gen={t_gen:.0f}s wait={t_wait:.0f}s "
+              f"score={time.time() - t_score:.0f}s", flush=True)
+    pool.shutdown()
 
 
 if __name__ == "__main__":
