@@ -71,3 +71,11 @@ def test_slash_alternatives_rejected():
     assert check_translation("voir http://a.com/b/c", "see http://a.com/b/c").no_commentary
     assert check_translation("ouvert 24/7", "open 24/7").no_commentary
     assert check_translation("TCP/IP c'est quoi", "what is TCP/IP").no_commentary
+
+
+def test_match_line_breaks():
+    from socialmt.checks import match_line_breaks
+
+    assert match_line_breaks("a\nb\nc", "A\n\nB\n\nC") == "A\nB\nC"
+    assert match_line_breaks("a\n\nb", "A\n\nB") == "A\n\nB"  # source has paragraphs: keep
+    assert match_line_breaks("one line", "One line") == "One line"

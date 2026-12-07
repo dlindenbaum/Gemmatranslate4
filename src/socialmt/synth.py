@@ -28,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-from .checks import check_translation
+from .checks import check_translation, match_line_breaks
 from .teacher import EndpointConfig, Judge, Teacher, run_closing
 
 
@@ -189,6 +189,8 @@ def main(argv=None):
         cands = run_closing(_gather_candidates(teacher, part, n, greedy=True), teacher)
         for r, c in zip(part, cands):
             c[:0] = [x for x in r.pop("cached_candidates", []) if x and x not in c]
+            if s.get("normalize_line_breaks", False):
+                c[:] = list(dict.fromkeys(match_line_breaks(r["text"], x) for x in c))
 
         # Checks first: no point QE-scoring a candidate that dropped an @mention. For
         # *training data* we also require the soft invariants listed in

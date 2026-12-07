@@ -39,6 +39,7 @@ synth:
   num_samples: 32              # TG: 128 (Gemini 2.5 Flash). 32 + greedy + 2 preselect samples
   required_checks: []          # hard checks only (no commentary, nothing dropped, translated, length)
   select_soft_first: false     # pick on MetricX-QE alone, as TG
+  normalize_line_breaks: true  # the teacher turns \n into \n\n in ~45% of blobs (pilot); collapse
   max_qe: 25.0                 # no QE threshold: TG kept the best sample; format filter follows
   metricx_model: google/metricx-24-hybrid-xl-v2p6-bfloat16
   metricx_batch_size: 64
@@ -55,3 +56,4 @@ build:
   passthrough_fraction: 0.0
   auto_lang_fraction: 0.0      # TG always names the source language
   val_fraction: 0.01
+  normalize_line_breaks: true

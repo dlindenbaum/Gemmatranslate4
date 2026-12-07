@@ -26,7 +26,7 @@ from pathlib import Path
 
 import yaml
 
-from .checks import check_translation
+from .checks import check_translation, match_line_breaks
 from .languages import AUTO
 
 
@@ -50,6 +50,8 @@ def main(argv=None):
     rng = random.Random(b.get("seed", 42))
 
     synth = _read(work / "synthetic.jsonl")
+    if b.get("normalize_line_breaks", False):
+        synth = [{**r, "target": match_line_breaks(r["source"], r["target"])} for r in synth]
     # Re-apply the hard checks: rules added after synth ran (e.g. slash alternatives) still apply.
     n0 = len(synth)
     synth = [r for r in synth if check_translation(r["source"], r["target"], r["source_lang"]).hard_pass]

@@ -187,3 +187,17 @@ def summarize(results: list[CheckResult]) -> dict[str, float]:
     out = {k: sum(getattr(r, k) for r in results) / len(results) for k in keys}
     out["hard_pass"] = sum(r.hard_pass for r in results) / len(results)
     return out
+
+
+_BLANK_LINES = re.compile(r"\n[ \t]*\n+")
+
+
+def match_line_breaks(source: str, output: str) -> str:
+    """Collapse blank lines the translator added when the source has none.
+
+    Gemma 4 31B often turns single line breaks into paragraph breaks (``\\n`` ->
+    ``\\n\\n``) in multi-line text; about 45% of best-of-N blobs in the replication pilot.
+    """
+    if "\n" in output and not _BLANK_LINES.search(source):
+        return _BLANK_LINES.sub("\n", output)
+    return output
