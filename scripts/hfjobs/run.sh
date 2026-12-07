@@ -70,6 +70,7 @@ case "${1:-}" in
     hf buckets sync "$B/$TG_WORK" "$TG_WORK" --include "preselect*.jsonl" --include "synthetic*.jsonl" \
       --include "format_rejected.jsonl" ;;
   tg-synth)
+    "$0" push-code   # the job runs the bucket's copy of the code
     hf jobs run --detach --flavor "${SYNTH_FLAVOR:-h200}" --timeout "${TIMEOUT:-24h}" \
       --name "socialmt-tg-synth" -v "$MOUNT" \
       -e TEACHER="${TEACHER:-google/gemma-4-31B-it}" -e TG_WORK="${TG_WORK:-work_tg}" -e JOBTAG="$(date +%s)" \
@@ -77,6 +78,7 @@ case "${1:-}" in
       ${VLLM_MAX_SEQS:+-e VLLM_MAX_SEQS=$VLLM_MAX_SEQS} ${2:+-e LIMIT=$2} \
       "$VLLM_IMAGE" bash /bucket/code/scripts/hfjobs/tg_synth_job.sh ;;
   tg-train)
+    "$0" push-code
     hf jobs run --detach --flavor "${TRAIN_FLAVOR:-a100-large}" --timeout "${TIMEOUT:-12h}" \
       --name "socialmt-${RUN:-tg-sft-e2b}" -v "$MOUNT" \
       -e TG_WORK="${TG_WORK:-work_tg}" -e TRAIN_CONFIG="${TRAIN_CONFIG:-configs/tg/train_e2b.yaml}" \

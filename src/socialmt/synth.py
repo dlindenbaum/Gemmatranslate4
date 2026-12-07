@@ -186,6 +186,8 @@ def main(argv=None):
     print(f"[synth] {len(rows)} sources left for best-of-N")
 
     n, chunk = s["num_samples"], s["chunk_size"]
+    if s.get("bon_concurrency"):
+        teacher.cfg.max_concurrency = s["bon_concurrency"]  # read when the worker loop binds
     stats = {"kept": 0, "no_valid_candidate": 0, "qe_too_high": 0, "judge_reject": 0}
     # Generation for the next chunk runs in a worker thread (its own event loop; the
     # teacher is only used there) while MetricX scores the current chunk, so the vLLM

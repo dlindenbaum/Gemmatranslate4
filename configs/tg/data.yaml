@@ -30,12 +30,16 @@ synth:
     base_url: http://localhost:8000/v1   # vLLM in the job
     model: google/gemma-4-31B-it
     api_key_env: HF_TOKEN
-    max_concurrency: 256
+    max_concurrency: 256       # single-sample requests (pre-selection)
+    timeout: 1800              # n=32 requests on 512-token blobs can wait long in vLLM's queue
     max_tokens: 1024
     use_n: true                # one request with n=N samples (prefix cache shares the prompt)
     system_prompt: none        # the teacher sees exactly the student's prompt
   judge: {enabled: false}
   format_filter: {max_concurrency: 256}
+  bon_concurrency: 32          # n=32 requests in flight: 32 x 35 sequences keeps vLLM's 768 slots full;
+                               # 256 queued ~8k sequences, so long blobs timed out (120 s) and fell back
+                               # to 2 candidates, and the retries redid the work
   num_samples: 32              # TG: 128 (Gemini 2.5 Flash). 32 + greedy + 2 preselect samples
   required_checks: []          # hard checks only (no commentary, nothing dropped, translated, length)
   select_soft_first: false     # pick on MetricX-QE alone, as TG
