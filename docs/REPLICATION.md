@@ -48,7 +48,42 @@ The pilot uses the same commands with `configs/tg/pilot.yaml` merged on top
 COMET-22 runs in its own venv (`scripts/comet_score.py`) because `unbabel-comet` pins
 `transformers<5`.
 
+## Pilot (German + Swahili, 2026-12-07)
+
+Data: 600-source MADLAD pools per language; pre-selection kept 408; best-of-32 found a
+valid candidate for 404; the formatting filter kept 368 (it caught teacher notes such as
+"***Note: The original German text is fragmented..." that MetricX-QE had ranked best,
+translated hashtags and merged lines). The teacher turned single line breaks into blank
+lines in 73 of 163 multi-line blobs, mostly missed by the LLM filter, so blank lines the
+source does not have are now collapsed by rule (`checks.match_line_breaks`). SFT mix:
+368 synthetic + 1,527 SMOL (sw) + 30% SmolTalk = 2,705 examples, 2 epochs, ~84 steps.
+
+WMT24++ xx->en, 200 segments per pair (docs/results/eval-tg-pilot2-e2b.md), paired
+bootstrap 95% CIs:
+
+| system | MetricX↓ | COMET-22↑ | chrF↑ |
+|---|---|---|---|
+| base E2B | 4.370 | 0.810 | 55.1 |
+| pilot E2B (full FT) | 4.236 (−0.13 [−0.26, −0.01]) | 0.817 (+0.007 [0.003, 0.011]) | 55.8 |
+| TranslateGemma-4B | 4.002 | 0.803 | 53.1 |
+
+TranslateGemma-4B leads on MetricX but trails both E2B models on COMET-22 and chrF: it
+was RL-tuned on MetricX, which is why TranslateGemma reports a second metric.
+
+**Optimizer lesson.** The first pilot model hallucinated (MetricX 6.33). TranslateGemma's
+"AdaFactor, LR 1e-4" is Kauldron/optax Adafactor, whose `multiply_by_parameter_scale`
+makes steps relative to each weight's RMS. transformers' `optim="adafactor"` hard-codes
+`scale_parameter=False`, i.e. absolute steps 20-50x larger. `train_sft.py` now builds the
+optax-equivalent optimizer (`adafactor_scale_parameter: true`).
+
+**Throughput.** Teacher (31B, bf16, one H200, 70% of memory for vLLM): ~2,400 output
+tokens/s, KV-cache bound (99% used, thousands of requests waiting); ~110 output tokens
+per translation. Full FT of E2B: 9.3 examples/s on one A100 80GB.
+
+**Gated model in jobs.** google/translategemma-* is gated and HF Jobs carry no token;
+the job reads a copy from the private bucket (`assets/translategemma-4b-it`).
+
 ## Status
 
-- Phase 0 (code + 2-language pilot): in progress.
-- Phase 1 (data, ~1/10 scale): waiting on the pilot's throughput numbers for a firm cost.
+- Phase 0 (code + pilot): done.
+- Phase 1 (data, ~1/10 scale): waiting for approval; see the cost options in the chat log.
