@@ -73,7 +73,8 @@ case "${1:-}" in
     hf jobs run --detach --flavor "${SYNTH_FLAVOR:-h200}" --timeout "${TIMEOUT:-24h}" \
       --name "socialmt-tg-synth" -v "$MOUNT" \
       -e TEACHER="${TEACHER:-google/gemma-4-31B-it}" -e TG_WORK="${TG_WORK:-work_tg}" -e JOBTAG="$(date +%s)" \
-      ${TG_OVERRIDES:+-e TG_OVERRIDES=$TG_OVERRIDES} ${2:+-e LIMIT=$2} \
+      ${TG_OVERRIDES:+-e TG_OVERRIDES=$TG_OVERRIDES} ${VLLM_MEM:+-e VLLM_MEM=$VLLM_MEM} \
+      ${VLLM_MAX_SEQS:+-e VLLM_MAX_SEQS=$VLLM_MAX_SEQS} ${2:+-e LIMIT=$2} \
       "$VLLM_IMAGE" bash /bucket/code/scripts/hfjobs/tg_synth_job.sh ;;
   tg-train)
     hf jobs run --detach --flavor "${TRAIN_FLAVOR:-a100-large}" --timeout "${TIMEOUT:-12h}" \

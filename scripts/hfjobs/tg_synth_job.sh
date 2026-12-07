@@ -23,7 +23,7 @@ done
 
 nvidia-smi --query-gpu=name,memory.total --format=csv
 vllm serve "$TEACHER" --dtype bfloat16 --max-model-len 4096 \
-  --gpu-memory-utilization "${VLLM_MEM:-0.70}" --max-num-seqs 512 \
+  --gpu-memory-utilization "${VLLM_MEM:-0.70}" --max-num-seqs "${VLLM_MAX_SEQS:-512}" \
   --enable-prefix-caching --port 8000 > /tmp/vllm.log 2>&1 &
 python - <<'PY'
 import time, urllib.request, sys

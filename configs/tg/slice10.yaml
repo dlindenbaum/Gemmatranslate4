@@ -1,0 +1,10 @@
+# Phase 1a: the full recipe on 10 languages (merged onto data.yaml), to measure the
+# replication before generating data for all 80. High- and low-resource, five scripts,
+# all in WMT24++ so every one is evaluated.
+work_dir: work_tg_slice10
+collect:
+  languages: [de, es, ru, ja, zh, ar, hi, ta, sw, zu]
+  human: {languages: [de, es, ru, ja, zh, ar, hi, ta, sw, zu]}   # SMOL/GATITOS for these only
+eval:
+  pairs: [en-de_DE, en-es_MX, en-ru_RU, en-ja_JP, en-zh_CN, en-ar_SA, en-hi_IN, en-ta_IN,
+          en-sw_KE, en-zu_ZA]
