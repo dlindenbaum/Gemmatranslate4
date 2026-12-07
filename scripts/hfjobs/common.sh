@@ -4,6 +4,7 @@
 #   /bucket/outputs adapters, eval reports, logs
 set -euo pipefail
 export PYTHONUNBUFFERED=1
+export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
 export PIP_BREAK_SYSTEM_PACKAGES=1   # PEP 668 images (pytorch/pytorch); container is throwaway
 export PIP_ROOT_USER_ACTION=ignore
 # Some images (vllm/vllm-openai) only ship `python3`.

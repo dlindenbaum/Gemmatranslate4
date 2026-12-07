@@ -8,3 +8,5 @@ collect:
 eval:
   pairs: [en-de_DE, en-es_MX, en-ru_RU, en-ja_JP, en-zh_CN, en-ar_SA, en-hi_IN, en-ta_IN,
           en-sw_KE, en-zu_ZA]
+synth:
+  metricx_batch_size: 32   # with VLLM_MEM=0.78; batch 64 at 0.82 ran out of memory (mT5 position-bias tensor)
