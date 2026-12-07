@@ -39,6 +39,10 @@ fi
 if [ "${SKIP_EVAL:-0}" != "1" ]; then
   BASE=$(python -c "import yaml;print(yaml.safe_load(open('$TRAIN_CONFIG'))['model_id'])")
   EV=/tmp/eval-$RUN; mkdir -p "$EV"
+  # google/translategemma-* is gated and jobs carry no HF token: use the bucket copy
+  # (hf download google/translategemma-4b-it, then sync to assets/translategemma-4b-it).
+  TG4B=google/translategemma-4b-it
+  [ -f "$BUCKET/assets/translategemma-4b-it/config.json" ] && TG4B="$BUCKET/assets/translategemma-4b-it"
   cp "$BUCKET/outputs/eval-$RUN"/hyp.*.jsonl "$EV/" 2>/dev/null || true   # reuse cached generations
   cat > /tmp/eval.yaml <<YML
 output_dir: $EV
@@ -51,10 +55,11 @@ test_sets:
 systems:
   - {name: base-e2b, backend: hf, model_id: $BASE, batch_size: 32}
   - {name: $RUN, backend: hf, model_id: $OUT, batch_size: 32}
-  - {name: translategemma-4b, backend: hf, model_id: google/translategemma-4b-it, batch_size: 32,
-     chat_format: translategemma}
+  - {name: translategemma-4b, backend: hf, model_id: $TG4B, batch_size: 32, chat_format: translategemma}
 YML
-  python -m socialmt.evaluate --config /tmp/eval.yaml 2>&1 | tee /tmp/eval.log
+  python -m socialmt.evaluate --config /tmp/eval.yaml 2>&1 | tee /tmp/eval.log \
+    || echo "[job] evaluate failed" | tee -a /tmp/eval.log
+  mkdir -p "$BUCKET/outputs/eval-$RUN" && cp -r "$EV"/. "$BUCKET/outputs/eval-$RUN/"   # keep partial results
   # COMET-22 needs transformers<5: separate venv on top of the image's torch.
   python -m venv --system-site-packages /tmp/comet && /tmp/comet/bin/pip install -q unbabel-comet \
     && /tmp/comet/bin/python scripts/comet_score.py "$EV" 2>&1 | tee -a /tmp/eval.log \

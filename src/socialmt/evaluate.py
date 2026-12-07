@@ -104,16 +104,21 @@ def main(argv=None):
                 todo.append(ts)
         if not todo:
             continue
-        tr = make_translator(sys)
-        for ts in todo:
-            rows = test_sets[ts]
-            outs = tr.translate([r["source"] for r in rows], [r["source_lang"] for r in rows])
-            hyps[sys["name"]][ts] = outs
-            with open(out_dir / f"hyp.{sys['name']}.{ts}.jsonl", "w", encoding="utf-8") as f:
-                for r, h in zip(rows, outs):
-                    f.write(json.dumps({"id": r["id"], "hyp": h}, ensure_ascii=False) + "\n")
-            print(f"[eval] generated {sys['name']} / {ts}")
-        tr.unload()
+        try:  # one unavailable system (gated repo, OOM) must not sink the others
+            tr = make_translator(sys)
+            for ts in todo:
+                rows = test_sets[ts]
+                outs = tr.translate([r["source"] for r in rows], [r["source_lang"] for r in rows])
+                hyps[sys["name"]][ts] = outs
+                with open(out_dir / f"hyp.{sys['name']}.{ts}.jsonl", "w", encoding="utf-8") as f:
+                    for r, h in zip(rows, outs):
+                        f.write(json.dumps({"id": r["id"], "hyp": h}, ensure_ascii=False) + "\n")
+                print(f"[eval] generated {sys['name']} / {ts}")
+            tr.unload()
+        except Exception as e:
+            print(f"[eval] SKIPPING system {sys['name']}: {type(e).__name__}: {e}")
+            if not hyps[sys["name"]] or len(hyps[sys["name"]]) < len(test_sets):
+                del hyps[sys["name"]]
 
     # 2. Score.
     from sacrebleu.metrics import CHRF
