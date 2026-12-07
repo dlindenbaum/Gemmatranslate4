@@ -173,7 +173,8 @@ def jsonl_parallel(paths: Iterable[str], source_field: str = "source",
 # ----------------------------------------------------------------------- eval sets ---
 
 @register("wmt24pp_social")
-def wmt24pp_social(pairs: Iterable[str], domains: Iterable[str] = ("social",)) -> Iterator[dict]:
+def wmt24pp_social(pairs: Iterable[str], domains: Iterable[str] = ("social",),
+                   base_codes: bool = False) -> Iterator[dict]:
     """google/wmt24pp, *reversed* to xx->English.
 
     WMT24++ is English->55 languages; its ``social`` domain is Mastodon posts. We use the
@@ -181,11 +182,15 @@ def wmt24pp_social(pairs: Iterable[str], domains: Iterable[str] = ("social",)) -
     reference. Caveat: the source side is then professional translationese, cleaner than
     native posts, so pair it with the held-out native-source QE test set.
     Never train on this data (it carries a canary GUID for contamination detection).
+
+    ``base_codes``: prompt with the base language code (``de`` rather than ``de-DE``), as
+    the replication trains with base codes; ``group`` keeps the pair for reporting.
     """
     domains = set(domains)
     for pair in pairs:  # e.g. "en-de_DE"
         path = _hf_file("google/wmt24pp", f"{pair}.jsonl")
-        lang = normalize_code(pair.split("-", 1)[1])
+        variant = pair.split("-", 1)[1]
+        lang = normalize_code(variant.split("_")[0] if base_codes else variant)
         with open(path, encoding="utf-8") as f:
             for line in f:
                 row = json.loads(line)
@@ -193,6 +198,7 @@ def wmt24pp_social(pairs: Iterable[str], domains: Iterable[str] = ("social",)) -
                     continue
                 yield {"id": _rid("wmt24pp", pair, row["document_id"], row["segment_id"]),
                        "source": row["target"], "reference": row["source"], "source_lang": lang,
+                       "group": variant, "domain": row["domain"],
                        "origin": f"wmt24pp:{pair}", "doc_id": row["document_id"]}
 
 

@@ -1,7 +1,8 @@
 """Stage 5: compare systems (base vs fine-tuned vs teacher) on social-media test sets.
 
 Evaluation mirrors TranslateGemma (Sec. 5): MetricX-24 (lower is better) and a second
-metric not used for selection (chrF here; add COMET-22 if you have it) so gains are not
+metric not used for selection (chrF, and COMET-22 via scripts/comet_score.py, which
+needs its own environment because unbabel-comet pins transformers<5) so gains are not
 just metric overfitting. Every system gets the same prompt and greedy decoding.
 Social-media checks (mentions/URLs/emojis kept, no commentary, not answering, actually
 translated) are reported as pass rates. TranslateGemma's one human-eval regression
@@ -38,7 +39,7 @@ def _subsample(rows, per_lang, seed=0):
 
     by = defaultdict(list)
     for r in rows:
-        by[r["source_lang"]].append(r)
+        by[r.get("group") or r["source_lang"]].append(r)
     out = []
     for lang, rs in sorted(by.items()):
         random.Random(seed).shuffle(rs)
@@ -53,7 +54,8 @@ def make_translator(spec: dict):
     if kind == "hf":
         return HFTranslator(spec["model_id"], adapter=spec.get("adapter"),
                             quantize_4bit=spec.get("quantize_4bit", False),
-                            batch_size=spec.get("batch_size", 8))
+                            batch_size=spec.get("batch_size", 8),
+                            chat_format=spec.get("chat_format", "gemma4"))
     if kind == "openai":
         system = spec.get("system_prompt")
         if system == "teacher_style_guide":  # how the training targets were produced
@@ -68,8 +70,18 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default="configs/eval.yaml")
     ap.add_argument("--limit-per-lang", type=int, default=None)
+    ap.add_argument("--render-only", metavar="DIR", help="re-render DIR/report.md from DIR/report.json")
     args = ap.parse_args(argv)
+    if args.render_only:
+        d = Path(args.render_only)
+        md = render_markdown(json.load(open(d / "report.json")))
+        (d / "report.md").write_text(md, encoding="utf-8")
+        print(md)
+        return
     cfg = yaml.safe_load(open(args.config))
+    from .prompt import set_prompt_style
+
+    set_prompt_style(cfg.get("prompt_style"))
     out_dir = Path(cfg["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     per_lang = args.limit_per_lang or cfg.get("max_per_lang")
@@ -123,10 +135,12 @@ def main(argv=None):
             chk = [check_translation(s, x, r["source_lang"]) for s, x, r in zip(srcs, h, rows)]
             by_lang = defaultdict(list)
             for i, r in enumerate(rows):
-                by_lang[r["source_lang"]].append(i)
+                by_lang[r.get("group") or r["source_lang"]].append(i)
                 segments.append({"test_set": ts, "system": sname, "id": r["id"], "lang": r["source_lang"],
+                                 "group": r.get("group"), "domain": r.get("domain"),
                                  "source": r["source"], "reference": r.get("reference"), "hyp": h[i],
-                                 "metricx_qe": qe[i], "metricx_ref": ref[i], "checks": chk[i].as_dict()})
+                                 "metricx_qe": qe[i], "metricx_ref": ref[i],
+                                 "checks": chk[i].as_dict()})
 
             def agg(ix):
                 d = {"n": len(ix), "metricx_qe": sum(qe[i] for i in ix) / len(ix)}
@@ -151,7 +165,7 @@ def main(argv=None):
 
 
 def render_markdown(report: dict) -> str:
-    cols = [("metricx_ref", "MetricX↓"), ("metricx_qe", "MetricX-QE↓"), ("chrf", "chrF↑"),
+    cols = [("metricx_ref", "MetricX↓"), ("metricx_qe", "MetricX-QE↓"), ("comet22", "COMET-22↑"), ("chrf", "chrF↑"),
             ("chk_hard_pass", "hard checks↑"), ("chk_mentions_ok", "@ kept"),
             ("chk_emojis_ok", "emoji kept"), ("chk_no_commentary", "no commentary"),
             ("chk_not_answering", "not answering"), ("chk_translated", "translated")]

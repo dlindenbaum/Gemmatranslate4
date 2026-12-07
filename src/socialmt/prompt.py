@@ -18,6 +18,7 @@ plus ``<turn|>`` ourselves.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from .languages import AUTO, language_name, normalize_code
@@ -35,8 +36,55 @@ _REGISTER = (
 )
 
 
-def build_prompt(text: str, source_lang: str | None = AUTO) -> str:
+# Prompt styles:
+# * "social" (default): Figure-3 wording plus the social-media register sentence.
+# * "translategemma": TranslateGemma's Figure-3 prompt verbatim, for the replication
+#   (docs/REPLICATION.md). Select with set_prompt_style() or SOCIALMT_PROMPT_STYLE.
+STYLES = ("social", "translategemma")
+_style = os.environ.get("SOCIALMT_PROMPT_STYLE", "social")
+
+
+def set_prompt_style(style: str | None) -> None:
+    global _style
+    if style is None:
+        return
+    if style not in STYLES:
+        raise ValueError(f"unknown prompt style {style!r}; expected one of {STYLES}")
+    _style = style
+    os.environ["SOCIALMT_PROMPT_STYLE"] = style  # child processes (e.g. dataloader workers) agree
+
+
+def get_prompt_style() -> str:
+    return _style
+
+
+# Where TranslateGemma's template names a language differently from LANGUAGES.
+_TG_NAMES = {"ht": "Haitian", "km": "Central Khmer"}
+
+
+def build_translategemma_prompt(text: str, source_lang: str | None) -> str:
+    """TranslateGemma's prompt, verbatim, with English as the target.
+
+    Copied from the released google/translategemma-*-it chat template, which has a line
+    break after "cultural sensitivities." that Figure 3 of the paper does not show."""
+    code = normalize_code(source_lang)
+    name = _TG_NAMES.get(code) or language_name(code)
+    text = text.strip()
+    if name is None:
+        raise ValueError("the translategemma prompt needs a source language")
+    return (
+        f"You are a professional {name} ({code}) to {TARGET_LANG} ({TARGET_CODE}) translator. "
+        f"Your goal is to accurately convey the meaning and nuances of the original {name} "
+        f"text while adhering to {TARGET_LANG} grammar, vocabulary, and cultural sensitivities.\n"
+        f"Produce only the {TARGET_LANG} translation, without any additional explanations or "
+        f"commentary. Please translate the following {name} text into {TARGET_LANG}:\n\n\n{text}"
+    )
+
+
+def build_prompt(text: str, source_lang: str | None = AUTO, style: str | None = None) -> str:
     """Return the user-turn text for translating ``text`` into English."""
+    if (style or _style) == "translategemma":
+        return build_translategemma_prompt(text, source_lang)
     code = normalize_code(source_lang)
     name = language_name(code)
     text = text.strip()
@@ -59,10 +107,10 @@ def build_prompt(text: str, source_lang: str | None = AUTO) -> str:
     )
 
 
-def build_messages(text: str, source_lang: str | None = AUTO) -> list[dict[str, Any]]:
+def build_messages(text: str, source_lang: str | None = AUTO, style: str | None = None) -> list[dict[str, Any]]:
     # TranslateGemma uses no system turn; we do the same. Adding a system turn would
     # also change how Gemma 4 renders the conversation start.
-    return [{"role": "user", "content": build_prompt(text, source_lang)}]
+    return [{"role": "user", "content": build_prompt(text, source_lang, style)}]
 
 
 def render_generation_prompt(tokenizer, messages: list[dict[str, Any]]) -> str:

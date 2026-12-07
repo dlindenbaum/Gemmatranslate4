@@ -1,0 +1,29 @@
+# TranslateGemma-style SFT of Gemma 4 E2B: full fine-tuning, embeddings frozen,
+# AdaFactor, LR 1e-4, batch 64 (TG Sec. 3). TG ran 200k steps on far more data;
+# at 1/10 scale one epoch is a few thousand steps.
+model_id: google/gemma-4-E2B-it
+mode: full
+work_dir: work_tg
+output_dir: outputs/tg-sft-e2b
+device_map: auto
+prompt_style: translategemma
+
+training:
+  max_length: 2048
+  epochs: 1
+  per_device_batch_size: 8
+  gradient_accumulation_steps: 8   # effective batch 64
+  learning_rate: 1.0e-4
+  lr_scheduler: constant_with_warmup
+  warmup_ratio: 0.02
+  weight_decay: 0.0
+  max_grad_norm: 1.0
+  optim: adafactor                 # HF Adafactor, relative_step off, external LR
+  gradient_checkpointing: true
+  eval_steps: 250
+  eval_on_start: true
+  max_eval_samples: 2000
+  save_total_limit: 2
+  logging_steps: 10
+  report_to: tensorboard
+  seed: 42

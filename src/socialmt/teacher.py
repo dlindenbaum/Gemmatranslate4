@@ -65,6 +65,9 @@ class EndpointConfig:
     max_tokens: int = 1024
     timeout: float = 120.0
     use_n: bool = False  # one request with n=N samples (vLLM); else N requests with seeds
+    # Teacher system turn: "style_guide" (TEACHER_STYLE_GUIDE, social pipeline) or "none"
+    # (TranslateGemma replication: the teacher sees exactly the student's prompt).
+    system_prompt: str = "style_guide"
 
 
 def _client(cfg: EndpointConfig):
@@ -119,13 +122,18 @@ def run_closing(coro, *endpoints):
 
 class Teacher(_Endpoint):
 
+    def messages(self, source: str, source_lang: str | None) -> list[dict]:
+        # Same user prompt the student is trained with (TranslateGemma Sec. 2.1).
+        msgs = [{"role": "user", "content": build_prompt(source, source_lang)}]
+        if self.cfg.system_prompt == "style_guide":
+            msgs.insert(0, {"role": "system", "content": TEACHER_STYLE_GUIDE})
+        elif self.cfg.system_prompt not in (None, "none"):
+            raise ValueError(f"unknown teacher system_prompt {self.cfg.system_prompt!r}")
+        return msgs
+
     async def translate(self, source: str, source_lang: str | None, temperature: float,
                         seed: int | None = None) -> str | None:
-        messages = [
-            {"role": "system", "content": TEACHER_STYLE_GUIDE},
-            # Same prompt the student is trained with (TranslateGemma Sec. 2.1).
-            {"role": "user", "content": build_prompt(source, source_lang)},
-        ]
+        messages = self.messages(source, source_lang)
         kwargs = dict(model=self.cfg.model, messages=messages, temperature=temperature,
                       max_tokens=self.cfg.max_tokens)
         if temperature > 0:
@@ -156,8 +164,7 @@ class Teacher(_Endpoint):
 
     async def _sample_n(self, source, source_lang, n, temperature) -> list[str]:
         self._bind()
-        messages = [{"role": "system", "content": TEACHER_STYLE_GUIDE},
-                    {"role": "user", "content": build_prompt(source, source_lang)}]
+        messages = self.messages(source, source_lang)
         async with self.sem:
             try:
                 resp = await self.client.chat.completions.create(

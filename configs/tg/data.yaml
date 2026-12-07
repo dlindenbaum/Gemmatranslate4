@@ -1,0 +1,57 @@
+# TranslateGemma replication, into English (docs/REPLICATION.md). Stage 1 at ~1/10 scale.
+# collect -> synth (preselect + best-of-N + MetricX-QE) -> format_filter -> build
+work_dir: work_tg
+prompt_style: translategemma   # TranslateGemma's prompt verbatim (prompt.py)
+
+collect:
+  seed: 42
+  tokenizer: google/gemma-4-E2B-it
+  languages: null              # null = WMT24++ languages + TranslateGemma's 30 extra (tg/langs.py)
+  pool_per_lang: 10000         # MADLAD sources per language before pre-selection (TG: 1M)
+  blob_fraction: 0.3           # multi-line "text blobs" of 128-512 tokens; rest single sentences
+  max_docs: 200000             # read at most this many MADLAD documents per language
+  human:                       # SMOL + GATITOS, xx->en, SFT only (TG Sec. 2.2)
+    subsets: [smolsent, smoldoc, gatitos]
+    languages: null            # null = every language with an xx_en file
+  replay:                      # generic instruction data (TG Sec. 2.4: 30% of the SFT mix)
+    loader: smoltalk
+    configs: [everyday-conversations, smol-rewrite, smol-constraints, smol-summarize,
+              openhermes-100k, metamathqa-50k, self-oss-instruct, systemchats-30k,
+              explore-instruct-rewriting]
+    max_per_config: 20000
+
+eval:
+  pairs: null                  # filled from tg/langs.py WMT24PP_PAIRS when null
+  domains: [literary, news, social, speech]
+
+synth:
+  output: synthetic_bon.jsonl  # best-of-N selections; format_filter writes synthetic.jsonl
+  teacher:
+    base_url: http://localhost:8000/v1   # vLLM in the job
+    model: google/gemma-4-31B-it
+    api_key_env: HF_TOKEN
+    max_concurrency: 256
+    max_tokens: 1024
+    use_n: true                # one request with n=N samples (prefix cache shares the prompt)
+    system_prompt: none        # the teacher sees exactly the student's prompt
+  judge: {enabled: false}
+  format_filter: {max_concurrency: 256}
+  num_samples: 32              # TG: 128 (Gemini 2.5 Flash). 32 + greedy + 2 preselect samples
+  required_checks: []          # hard checks only (no commentary, nothing dropped, translated, length)
+  select_soft_first: false     # pick on MetricX-QE alone, as TG
+  max_qe: 25.0                 # no QE threshold: TG kept the best sample; format filter follows
+  metricx_model: google/metricx-24-hybrid-xl-v2p6-bfloat16
+  metricx_batch_size: 64
+  chunk_size: 512
+  preselect:                   # TG: greedy vs one T=1 sample, keep the biggest QE gains
+    enabled: true
+    keep_fraction: 0.2         # 10k pool -> 2k sources per language
+
+build:
+  seed: 42
+  tokenizer: google/gemma-4-E2B-it
+  max_length: 2048
+  replay_fraction: 0.3         # TG Sec. 2.4
+  passthrough_fraction: 0.0
+  auto_lang_fraction: 0.0      # TG always names the source language
+  val_fraction: 0.01

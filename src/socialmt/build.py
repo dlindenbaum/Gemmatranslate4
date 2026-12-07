@@ -42,6 +42,9 @@ def main(argv=None):
     ap.add_argument("--model-id", default=None, help="tokenizer to use (defaults to build.tokenizer)")
     args = ap.parse_args(argv)
     cfg = yaml.safe_load(open(args.config))
+    from .prompt import set_prompt_style
+
+    set_prompt_style(cfg.get("prompt_style"))
     b = cfg["build"]
     work = Path(cfg["work_dir"])
     rng = random.Random(b.get("seed", 42))

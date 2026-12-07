@@ -25,13 +25,14 @@ def main(argv=None):
     ap.add_argument("--no-4bit", action="store_true", help="bf16 LoRA instead of QLoRA (or CPU tests)")
     args = ap.parse_args(argv)
     cfg = yaml.safe_load(open(args.config))
+    full = cfg.get("mode", "lora") == "full"
 
     import torch
     from datasets import load_from_disk
     from peft import get_peft_model
     from trl import SFTConfig, SFTTrainer
 
-    from .modeling import load_model, load_tokenizer, lora_config, stop_token_ids
+    from .modeling import freeze_for_full_ft, load_model, load_tokenizer, lora_config, stop_token_ids
 
     model_id = args.model_id or cfg["model_id"]
     out_dir = args.output_dir or cfg["output_dir"]
@@ -53,13 +54,21 @@ def main(argv=None):
         eval_ds = eval_ds.shuffle(seed=0).select(range(t["max_eval_samples"]))
     print(f"[train] train={len(train_ds)} eval={len(eval_ds)} model={model_id}")
 
-    use_4bit = cfg["lora"].get("quantize_4bit", True) and not args.no_4bit
-    model = load_model(model_id, quantize_4bit=use_4bit,
-                       device_map=cfg.get("device_map", "auto"))
+    if full:
+        # TranslateGemma SFT: all parameters except the embeddings (Sec. 3). fp32 master
+        # weights, bf16 autocast: bf16 weights would round away most 1e-4 updates.
+        model = load_model(model_id, quantize_4bit=False, device_map=cfg.get("device_map", "auto"),
+                           dtype=torch.float32)
+        n_train = freeze_for_full_ft(model, cfg.get("freeze", {}))
+        print(f"[train] full fine-tuning: {n_train / 1e9:.2f}B trainable parameters")
+    else:
+        use_4bit = cfg["lora"].get("quantize_4bit", True) and not args.no_4bit
+        model = load_model(model_id, quantize_4bit=use_4bit,
+                           device_map=cfg.get("device_map", "auto"))
+        lcfg = lora_config(cfg["lora"]["r"], cfg["lora"]["alpha"], cfg["lora"].get("dropout", 0.0))
+        model = get_peft_model(model, lcfg)
+        model.print_trainable_parameters()
     model.generation_config.eos_token_id = stop_token_ids(tok, model.generation_config.eos_token_id)
-    lcfg = lora_config(cfg["lora"]["r"], cfg["lora"]["alpha"], cfg["lora"].get("dropout", 0.0))
-    model = get_peft_model(model, lcfg)
-    model.print_trainable_parameters()
 
     on_gpu = torch.cuda.is_available()
     sft_args = SFTConfig(
@@ -85,6 +94,8 @@ def main(argv=None):
         save_strategy="steps",
         save_steps=t["eval_steps"],
         save_total_limit=t.get("save_total_limit", 3),
+        save_only_model=t.get("save_only_model", full),  # full FT: optimizer state is huge
+        optim_args=t.get("optim_args"),
         load_best_model_at_end=True,
         metric_for_best_model="eval_loss",
         greater_is_better=False,
@@ -100,7 +111,9 @@ def main(argv=None):
                          eval_dataset=eval_ds, processing_class=tok)
     trainer.train()
 
-    # Best (lowest eval loss) adapter is loaded at the end; save it + tokenizer + gen config.
+    # Best (lowest eval loss) weights are loaded at the end; save them + tokenizer + gen config.
+    if full:
+        model.to(torch.bfloat16)  # serve/eval in bf16, like the released checkpoints
     trainer.save_model(out_dir)
     tok.save_pretrained(out_dir)
     model.generation_config.save_pretrained(out_dir)

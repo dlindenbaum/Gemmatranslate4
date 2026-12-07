@@ -47,15 +47,45 @@ def bnb_config():
 
 
 def load_model(model_id: str, quantize_4bit: bool = True, device_map: Any = "auto",
-               attn_implementation: str | None = None):
-    from transformers import AutoModelForMultimodalLM
+               attn_implementation: str | None = None, dtype: torch.dtype = torch.bfloat16):
+    import transformers
 
-    kwargs: dict[str, Any] = dict(dtype=torch.bfloat16, device_map=device_map)
+    kwargs: dict[str, Any] = dict(dtype=dtype, device_map=device_map)
     if attn_implementation:
         kwargs["attn_implementation"] = attn_implementation
     if quantize_4bit:
         kwargs["quantization_config"] = bnb_config()
-    return AutoModelForMultimodalLM.from_pretrained(model_id, **kwargs)
+    # Gemma 4 loads as AutoModelForMultimodalLM; other checkpoints we compare against
+    # (e.g. TranslateGemma, Gemma 3) may only register an image-text-to-text class.
+    err = None
+    for name in ("AutoModelForMultimodalLM", "AutoModelForImageTextToText", "AutoModelForCausalLM"):
+        cls = getattr(transformers, name, None)
+        if cls is None:
+            continue
+        try:
+            return cls.from_pretrained(model_id, **kwargs)
+        except ValueError as e:  # "Unrecognized configuration class ..."
+            err = e
+    raise err
+
+
+# Parameters kept frozen in full fine-tuning. TranslateGemma froze the embeddings
+# (Sec. 3: it helped languages/scripts missing from the SFT data). For Gemma 4 that
+# means the token embeddings (tied with the output layer) and the per-layer embeddings
+# of E2B/E4B; vision and audio towers are not trained either.
+FULL_FT_FROZEN = (r"embed", r"lm_head", r"vision", r"audio")
+
+
+def freeze_for_full_ft(model, cfg: dict | None = None) -> int:
+    """Freeze embeddings and non-text towers; return the number of trainable parameters."""
+    import re
+
+    pats = [re.compile(p) for p in (cfg or {}).get("patterns", FULL_FT_FROZEN)]
+    n = 0
+    for name, p in model.named_parameters():
+        p.requires_grad = not any(r.search(name) for r in pats)
+        n += p.numel() if p.requires_grad else 0
+    return n
 
 
 def lora_config(r: int, alpha: int, dropout: float = 0.0, target_modules: str = TEXT_DECODER_TARGETS):
@@ -75,5 +105,9 @@ def stop_token_ids(tokenizer, existing=None) -> list[int]:
     """
     if isinstance(existing, int):
         existing = [existing]
-    ids = set(existing or []) | {tokenizer.eos_token_id, tokenizer.convert_tokens_to_ids("<turn|>")}
+    ids = set(existing or []) | {tokenizer.eos_token_id}
+    for t in ("<turn|>", "<end_of_turn>"):  # Gemma 4, Gemma 3 / TranslateGemma
+        i = tokenizer.convert_tokens_to_ids(t)
+        if i is not None and i != getattr(tokenizer, "unk_token_id", None):
+            ids.add(i)
     return sorted(i for i in ids if i is not None and i >= 0)

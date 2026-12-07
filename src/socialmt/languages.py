@@ -66,9 +66,13 @@ def language_name(code: str | None) -> str | None:
     code = normalize_code(code)
     if code == AUTO:
         return None
-    if code in LANGUAGES:
-        return LANGUAGES[code]
+    from .lang_names_extra import EXTRA_LANGUAGES
+
+    for table in (LANGUAGES, EXTRA_LANGUAGES):
+        if code in table:
+            return table[code]
     base = code.split("-")[0].lower()
-    if base in LANGUAGES:
-        return LANGUAGES[base]
+    for table in (LANGUAGES, EXTRA_LANGUAGES):
+        if base in table:
+            return table[base]
     raise KeyError(f"Unsupported language code: {code!r}")

@@ -56,9 +56,20 @@ async def _gather_candidates(teacher: Teacher, rows: list[dict], n: int, greedy:
     return await asyncio.gather(*(one(r) for r in rows))
 
 
-def preselect(rows, teacher, scorer, keep_fraction, chunk):
-    """Keep the sources whose T=1 sample beats greedy by the largest QE margin."""
+def preselect(rows, teacher, scorer, keep_fraction, chunk, scored_path: Path | None = None):
+    """Keep the sources whose T=1 sample beats greedy by the largest QE margin.
+
+    With ``scored_path`` every scored source is appended there as it is done, so an
+    interrupted run resumes where it stopped; ranking happens once all are scored."""
+    done = set()
     scored = []
+    if scored_path and scored_path.exists():
+        for line in open(scored_path, encoding="utf-8"):
+            x = json.loads(line)
+            scored.append((x["delta"], x["row"]))
+            done.add(x["row"]["id"])
+    rows = [r for r in rows if r["id"] not in done]
+    print(f"[preselect] {len(rows)} sources to score ({len(done)} already scored)")
     for i in range(0, len(rows), chunk):
         part = rows[i:i + chunk]
         async def both(r):
@@ -71,10 +82,17 @@ def preselect(rows, teacher, scorer, keep_fraction, chunk):
                 srcs += [part[j]["text"]] * 2
                 hyps += [g, s]
                 idx.append(j)
-        qe = scorer.score_qe(srcs, hyps)
+        qe = scorer.score_qe(srcs, hyps) if srcs else []
+        new = []
         for k, j in enumerate(idx):
             g_qe, s_qe = qe[2 * k], qe[2 * k + 1]
-            scored.append((g_qe - s_qe, {**part[j], "cached_candidates": outs[j]}))
+            new.append((g_qe - s_qe, {**part[j], "cached_candidates": list(outs[j]),
+                                      "preselect_delta": round(g_qe - s_qe, 4)}))
+        scored += new
+        if scored_path:
+            with open(scored_path, "a", encoding="utf-8") as f:
+                for d, r in new:
+                    f.write(json.dumps({"delta": d, "row": r}, ensure_ascii=False) + "\n")
         print(f"[preselect] {min(i + chunk, len(rows))}/{len(rows)}")
     # Rank within each language so no language is crowded out.
     by_lang = {}
@@ -118,6 +136,9 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=None, help="only process the first N sources (smoke test)")
     args = ap.parse_args(argv)
     cfg = yaml.safe_load(open(args.config))
+    from .prompt import set_prompt_style
+
+    set_prompt_style(cfg.get("prompt_style"))
     s = cfg["synth"]
     work = Path(cfg["work_dir"])
     jcfg = dict(s["judge"])
@@ -125,7 +146,7 @@ def main(argv=None):
     # defer: write QE-selected candidates to synthetic_qe.jsonl and run the judge later
     # (``python -m socialmt.judge``), e.g. GPU job for teacher + MetricX, judge elsewhere.
     defer = jcfg.pop("defer", False) and judge_on
-    out_path = work / ("synthetic_qe.jsonl" if defer else "synthetic.jsonl")
+    out_path = work / s.get("output", "synthetic_qe.jsonl" if defer else "synthetic.jsonl")
     rej_path = work / "synthetic_rejected.jsonl"
 
     rows = _read_jsonl(work / "mono.jsonl")
@@ -133,9 +154,13 @@ def main(argv=None):
     if args.limit:
         rows = rows[: args.limit]
     done = _done_ids(out_path) | _done_ids(rej_path)
-    rows = [r for r in rows if r["id"] not in done]
-    print(f"[synth] {len(rows)} sources to process ({len(done)} already done)")
-    if not rows:
+    pre = s.get("preselect", {})
+    sel_path = work / "preselected.jsonl"
+    need_preselect = pre.get("enabled") and not sel_path.exists()
+    if pre.get("enabled") and sel_path.exists():
+        rows = _read_jsonl(sel_path) + [r for r in rows if r["split"] != "train"]
+    print(f"[synth] {len(rows)} sources ({len(done)} already done)")
+    if not need_preselect and all(r["id"] in done for r in rows):
         return
 
     from .metricx import MetricX
@@ -144,12 +169,18 @@ def main(argv=None):
     judge = Judge(EndpointConfig(**jcfg)) if judge_on and not defer else None
     scorer = MetricX(s["metricx_model"], batch_size=s.get("metricx_batch_size", 16))
 
-    pre = s.get("preselect", {})
-    if pre.get("enabled"):
+    if need_preselect:
         train_rows = [r for r in rows if r["split"] == "train"]
         test_rows = [r for r in rows if r["split"] != "train"]  # never preselect the test set
-        rows = preselect(train_rows, teacher, scorer, pre["keep_fraction"], s["chunk_size"]) + test_rows
+        kept = preselect(train_rows, teacher, scorer, pre["keep_fraction"], s["chunk_size"],
+                         work / "preselect_scored.jsonl")
+        with open(sel_path, "w", encoding="utf-8") as f:
+            for r in kept:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        rows = kept + test_rows
         print(f"[synth] after pre-selection: {len(rows)} sources")
+    rows = [r for r in rows if r["id"] not in done]
+    print(f"[synth] {len(rows)} sources left for best-of-N")
 
     n, chunk = s["num_samples"], s["chunk_size"]
     stats = {"kept": 0, "no_valid_candidate": 0, "qe_too_high": 0, "judge_reject": 0}
@@ -176,7 +207,9 @@ def main(argv=None):
         qe = scorer.score_qe(flat_src, flat_hyp) if flat_hyp else []
         best: dict[int, tuple[tuple[int, float], str, float]] = {}
         for j, h, q, sf in zip(owner, flat_hyp, qe, soft):
-            key = (sf, q)  # fewest remaining soft failures, then best MetricX-QE
+            # fewest remaining soft failures, then best MetricX-QE; the replication
+            # (select_soft_first: false) selects on MetricX-QE alone, as TranslateGemma did.
+            key = (sf, q) if s.get("select_soft_first", True) else (0, q)
             if j not in best or key < best[j][0]:
                 best[j] = (key, h, q)
 
@@ -184,6 +217,8 @@ def main(argv=None):
         for j, r in enumerate(part):
             base = {"id": r["id"], "source": r["text"], "source_lang": r["lang"], "origin": r["origin"],
                     "kind": r["kind"], "split": r["split"], "n_candidates": len(cands[j])}
+            if "preselect_delta" in r:
+                base["preselect_delta"] = r["preselect_delta"]
             if j not in best:
                 rejected.append({**base, "reason": "no_valid_candidate"})
                 stats["no_valid_candidate"] += 1

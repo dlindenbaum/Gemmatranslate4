@@ -12,6 +12,12 @@
 #   scripts/hfjobs/run.sh teacher-eval           # Job C on H200: score the teacher next to base/SFT
 #   scripts/hfjobs/run.sh pull-outputs           # bucket/outputs -> local outputs/
 #
+# TranslateGemma replication (docs/REPLICATION.md); TG_WORK names the work dir (work_tg):
+#   scripts/hfjobs/run.sh tg-push-work           # local $TG_WORK (after tg.collect / build) -> bucket
+#   scripts/hfjobs/run.sh tg-synth [LIMIT]       # H200: preselect + best-of-N + QE + format filter
+#   scripts/hfjobs/run.sh tg-pull-work           # bucket $TG_WORK synth outputs -> local
+#   scripts/hfjobs/run.sh tg-train [MAX_STEPS]   # full-FT E2B + WMT24++ eval
+#
 # Env: HF_NS (default: your username), BUCKET_NAME (socialmt), SYNTH_FLAVOR (h200),
 #      TRAIN_FLAVOR (l40sx1), TRAIN_CONFIG, RUN, TEACHER
 set -euo pipefail
@@ -55,5 +61,27 @@ case "${1:-}" in
       -e JOBTAG="$(date +%s)" ${2:+-e MAX_STEPS=$2} ${EVAL_PER_LANG:+-e EVAL_PER_LANG=$EVAL_PER_LANG} \
       ${SKIP_TRAIN:+-e SKIP_TRAIN=$SKIP_TRAIN} ${SKIP_EVAL:+-e SKIP_EVAL=$SKIP_EVAL} \
       "$TORCH_IMAGE" bash /bucket/code/scripts/hfjobs/train_eval_job.sh ;;
-  *) sed -n '2,16p' "$0"; exit 1 ;;
+  tg-push-work)  # inputs only; never overwrite what the synth job writes
+    TG_WORK=${TG_WORK:-work_tg}
+    hf buckets sync "$TG_WORK" "$B/$TG_WORK" --exclude "preselect*.jsonl" --exclude "synthetic*.jsonl" \
+      --exclude "format_rejected.jsonl" ;;
+  tg-pull-work)
+    TG_WORK=${TG_WORK:-work_tg}; mkdir -p "$TG_WORK"
+    hf buckets sync "$B/$TG_WORK" "$TG_WORK" --include "preselect*.jsonl" --include "synthetic*.jsonl" \
+      --include "format_rejected.jsonl" ;;
+  tg-synth)
+    hf jobs run --detach --flavor "${SYNTH_FLAVOR:-h200}" --timeout "${TIMEOUT:-24h}" \
+      --name "socialmt-tg-synth" -v "$MOUNT" \
+      -e TEACHER="${TEACHER:-google/gemma-4-31B-it}" -e TG_WORK="${TG_WORK:-work_tg}" -e JOBTAG="$(date +%s)" \
+      ${TG_OVERRIDES:+-e TG_OVERRIDES=$TG_OVERRIDES} ${2:+-e LIMIT=$2} \
+      "$VLLM_IMAGE" bash /bucket/code/scripts/hfjobs/tg_synth_job.sh ;;
+  tg-train)
+    hf jobs run --detach --flavor "${TRAIN_FLAVOR:-a100-large}" --timeout "${TIMEOUT:-12h}" \
+      --name "socialmt-${RUN:-tg-sft-e2b}" -v "$MOUNT" \
+      -e TG_WORK="${TG_WORK:-work_tg}" -e TRAIN_CONFIG="${TRAIN_CONFIG:-configs/tg/train_e2b.yaml}" \
+      -e RUN="${RUN:-tg-sft-e2b}" -e JOBTAG="$(date +%s)" ${2:+-e MAX_STEPS=$2} \
+      ${EVAL_PER_LANG:+-e EVAL_PER_LANG=$EVAL_PER_LANG} ${SKIP_TRAIN:+-e SKIP_TRAIN=$SKIP_TRAIN} \
+      ${SKIP_EVAL:+-e SKIP_EVAL=$SKIP_EVAL} \
+      "$TORCH_IMAGE" bash /bucket/code/scripts/hfjobs/tg_train_eval_job.sh ;;
+  *) sed -n '2,22p' "$0"; exit 1 ;;
 esac

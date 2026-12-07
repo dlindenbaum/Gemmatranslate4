@@ -15,7 +15,7 @@ from .prompt import build_messages, render_generation_prompt
 
 class HFTranslator:
     def __init__(self, model_id: str, adapter: str | None = None, quantize_4bit: bool = False,
-                 batch_size: int = 8, max_new_tokens: int = 512):
+                 batch_size: int = 8, max_new_tokens: int = 512, chat_format: str = "gemma4"):
         import torch
 
         from .modeling import load_model, load_tokenizer, stop_token_ids
@@ -32,9 +32,25 @@ class HFTranslator:
         self.stop_ids = stop_token_ids(self.tok, self.model.generation_config.eos_token_id)
         self.batch_size = batch_size
         self.max_new_tokens = max_new_tokens
+        self.chat_format = chat_format
+
+    def _prompt(self, text: str, lang: str | None) -> str:
+        if self.chat_format == "translategemma":
+            # google/translategemma-*-it: structured content, the template writes the prompt.
+            # Its language table lacks some base codes (fil) but has a regional one (fil-PH).
+            if not hasattr(self, "_tg_codes"):
+                import re
+
+                self._tg_codes = set(re.findall(r'"([A-Za-z0-9-]+)":\s*"', self.tok.chat_template))
+            if lang not in self._tg_codes:
+                lang = next((c for c in sorted(self._tg_codes) if c.startswith(f"{lang}-")), lang)
+            msgs = [{"role": "user", "content": [{"type": "text", "source_lang_code": lang,
+                                                  "target_lang_code": "en", "text": text}]}]
+            return self.tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        return render_generation_prompt(self.tok, build_messages(text, lang))
 
     def translate(self, texts: Sequence[str], langs: Sequence[str | None]) -> list[str]:
-        prompts = [render_generation_prompt(self.tok, build_messages(t, l)) for t, l in zip(texts, langs)]
+        prompts = [self._prompt(t, l) for t, l in zip(texts, langs)]
         order = sorted(range(len(prompts)), key=lambda i: -len(prompts[i]))
         outs: list[str] = [""] * len(prompts)
         device = next(self.model.parameters()).device

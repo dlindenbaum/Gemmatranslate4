@@ -1,0 +1,13 @@
+# Pilot overrides (merged onto data.yaml): two languages, small pools, same recipe.
+work_dir: work_tg_pilot
+collect:
+  languages: [de, sw]
+  pool_per_lang: 600
+  max_docs: 30000
+  human: {languages: [de, sw]}
+  replay: {max_per_config: 300}
+eval:
+  pairs: [en-de_DE, en-sw_KE]
+synth:
+  preselect: {keep_fraction: 0.34}   # ~200 sources per language
+  chunk_size: 128
