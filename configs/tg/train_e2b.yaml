@@ -18,7 +18,8 @@ training:
   warmup_ratio: 0.02
   weight_decay: 0.0
   max_grad_norm: 1.0
-  optim: adafactor                 # HF Adafactor, relative_step off, external LR
+  optim: adafactor
+  adafactor_scale_parameter: true  # LR relative to weight RMS, as optax/Kauldron (see train_sft.py)
   gradient_checkpointing: true
   eval_steps: 250
   eval_on_start: true

@@ -61,7 +61,9 @@ YML
     || echo "[job] evaluate failed" | tee -a /tmp/eval.log
   mkdir -p "$BUCKET/outputs/eval-$RUN" && cp -r "$EV"/. "$BUCKET/outputs/eval-$RUN/"   # keep partial results
   # COMET-22 needs transformers<5: separate venv on top of the image's torch.
-  python -m venv --system-site-packages /tmp/comet && /tmp/comet/bin/pip install -q unbabel-comet \
+  # (virtualenv bundles pip; the image's python has no ensurepip for `python -m venv`)
+  pip install -q virtualenv && python -m virtualenv -q --system-site-packages /tmp/comet \
+    && /tmp/comet/bin/pip install -q unbabel-comet \
     && /tmp/comet/bin/python scripts/comet_score.py "$EV" 2>&1 | tee -a /tmp/eval.log \
     && python -m socialmt.evaluate --render-only "$EV" > /dev/null || echo "[job] COMET step failed" | tee -a /tmp/eval.log
   mkdir -p "$BUCKET/outputs/eval-$RUN" && cp -r "$EV"/. "$BUCKET/outputs/eval-$RUN/"

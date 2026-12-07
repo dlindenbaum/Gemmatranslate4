@@ -107,8 +107,22 @@ def main(argv=None):
         # Batches of similar length waste less compute on padding (transformers>=5 name).
         train_sampling_strategy=t.get("train_sampling_strategy", "group_by_length"),
     )
+    optimizers = (None, None)
+    if t["optim"] == "adafactor" and t.get("adafactor_scale_parameter", False):
+        # TranslateGemma trained with Kauldron/optax Adafactor, whose default
+        # multiply_by_parameter_scale=True makes the LR *relative* to each weight's RMS.
+        # transformers' optim="adafactor" hard-codes scale_parameter=False (absolute
+        # steps), which at LR 1e-4 is 20-50x larger for typical weights and wrecked the
+        # pilot model. Build the optax-equivalent optimizer here instead.
+        from transformers.optimization import Adafactor
+
+        opt = Adafactor([p for p in model.parameters() if p.requires_grad], lr=t["learning_rate"],
+                        scale_parameter=True, relative_step=False, warmup_init=False,
+                        clip_threshold=1.0, weight_decay=t.get("weight_decay", 0.0))
+        optimizers = (opt, None)  # the Trainer still builds the LR schedule
+        print("[train] Adafactor with parameter-scaled (relative) learning rate")
     trainer = SFTTrainer(model=model, args=sft_args, train_dataset=train_ds,
-                         eval_dataset=eval_ds, processing_class=tok)
+                         eval_dataset=eval_ds, processing_class=tok, optimizers=optimizers)
     trainer.train()
 
     # Best (lowest eval loss) weights are loaded at the end; save them + tokenizer + gen config.
