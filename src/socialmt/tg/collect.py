@@ -163,10 +163,15 @@ def sample_madlad(lang: str, pool: int, blob_fraction: float, max_docs: int, nto
 
 
 def _enough(sent_b, blob_b, pool, blob_fraction) -> bool:
+    """Stop reading once there are 3x as many candidates as needed and the common
+    buckets are full. Long single sentences (128-256 tokens) are rare in web text, so
+    waiting for every bucket would read the whole shard; _even tops up from the rest."""
     n_blob = pool * blob_fraction
-    per_sent = (pool - n_blob) / len(SENT_BUCKETS)
+    n_sent = pool - n_blob
+    per_sent = n_sent / len(SENT_BUCKETS)
     per_blob = n_blob / len(BLOB_BUCKETS)
-    return (all(len(sent_b[i]) >= per_sent for i in range(len(SENT_BUCKETS)))
+    return (sum(len(v) for v in sent_b.values()) >= 3 * n_sent
+            and all(len(sent_b[i]) >= per_sent for i in range(len(SENT_BUCKETS) - 1))
             and all(len(blob_b[i]) >= per_blob for i in range(len(BLOB_BUCKETS))))
 
 
